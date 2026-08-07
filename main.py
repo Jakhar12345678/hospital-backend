@@ -1196,3 +1196,11 @@ if __name__ == "__main__":
     # MUST run on port 3000 as required by container infrastructure
     port = int(os.environ.get("PORT", 3000))
     uvicorn.run("main:app", host="0.0.0.0", port=port, reload=True)
+
+@app.get('/api/health')
+async def health():
+    try:
+        await db.command('ping')
+        return {'status':'ok','database':'HospitalDB','mongodb':'connected'}
+    except Exception as e:
+        return {'status':'error','database':'HospitalDB','mongodb':'disconnected','error':str(e)}
