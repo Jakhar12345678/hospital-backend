@@ -1,14 +1,62 @@
 {
-    "cities": {
-        "Jhunjhunu": {
-            "hospitals": {
-                "a": {
-                    "password": "123456",
-                    "phone": "99",
-                    "doctors": {}
-                }
-            }
-        }
+  "hospitals": [
+    {
+      "id": "hosp_1",
+      "name": "SMS Hospital",
+      "city": "Jaipur",
+      "location": "JL N Marg, Jaipur",
+      "map_url": "https://maps.google.com/?q=SMS+Hospital+Jaipur",
+      "total_doctors": 12,
+      "opd_timing": "08:00 AM - 02:00 PM",
+      "emergency_contact": "+91 141 2560291",
+      "total_rooms": 150
     },
-    "last_reset_date": "2026-07-03"
+    {
+      "id": "hosp_2",
+      "name": "Fortis Escorts Hospital",
+      "city": "Jaipur",
+      "location": "Jawaharlal Nehru Marg, Malviya Nagar, Jaipur",
+      "map_url": "https://maps.google.com/?q=Fortis+Hospital+Jaipur",
+      "total_doctors": 25,
+      "opd_timing": "09:00 AM - 05:00 PM",
+      "emergency_contact": "+91 141 2547000",
+      "total_rooms": 200
+    }
+  ],
+  "doctors": [
+    {
+      "id": "doc_1",
+      "name": "Dr. Ramesh Sharma",
+      "city": "Jaipur",
+      "hospital_name": "SMS Hospital",
+      "specialization": "Cardiology",
+      "opd_timing": "09:00 AM - 01:00 PM",
+      "opd_fees": 200,
+      "is_available": true
+    },
+    {
+      "id": "doc_2",
+      "name": "Dr. Priya Verma",
+      "city": "Jaipur",
+      "hospital_name": "SMS Hospital",
+      "specialization": "Neurology",
+      "opd_timing": "10:00 AM - 02:00 PM",
+      "opd_fees": 300,
+      "is_available": true
+    },
+    {
+      "id": "doc_3",
+      "name": "Dr. S.K. Gupta",
+      "city": "Jaipur",
+      "hospital_name": "Fortis Escorts Hospital",
+      "specialization": "Orthopedics",
+      "opd_timing": "09:30 AM - 02:30 PM",
+      "opd_fees": 500,
+      "is_available": true
+    }
+  ],
+  "appointments": [],
+  "counters": {},
+  "active_tokens": {},
+  "emergencies": {}
 }

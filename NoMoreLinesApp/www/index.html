@@ -6,16 +6,242 @@
     <title>Hospital Token Management System</title>
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <!-- jsPDF Engine for Instant Guaranteed Vector PDF Generation -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <style>
         body {
-            background-color: #f3f4f6; /* Light professional gray background */
+            background-color: #f3f4f6;
+        }
+        .tab-btn.active {
+            background-color: #1e3a8a;
+            color: #ffffff;
+            border-color: #1e3a8a;
+            box-shadow: 0 4px 12px -2px rgba(30, 58, 138, 0.4);
+        }
+        /* Toast Notification Styles */
+        #toast-container {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            z-index: 99999;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            max-width: 380px;
+            width: 100%;
+            pointer-events: none;
+        }
+        .toast-msg {
+            pointer-events: auto;
+            animation: slideIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        @keyframes slideIn {
+            from { transform: translateX(100%); opacity: 0; }
+            to { transform: translateX(0); opacity: 1; }
+        }
+        /* Enhanced UI Animations */
+        @keyframes pulseGlow {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(30, 58, 138, 0.4); }
+            50% { box-shadow: 0 0 0 10px rgba(30, 58, 138, 0); }
+        }
+        @keyframes pulseGlowRed {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.5); }
+            50% { box-shadow: 0 0 0 12px rgba(220, 38, 38, 0); }
+        }
+        @keyframes pulseGlowGreen {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.5); }
+            50% { box-shadow: 0 0 0 10px rgba(16, 185, 129, 0); }
+        }
+        @keyframes fadeInUp {
+            from { opacity: 0; transform: translateY(16px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes tokenPop {
+            0% { transform: scale(0.85); opacity: 0.5; }
+            50% { transform: scale(1.12); }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        @keyframes shimmer {
+            0% { background-position: -200% 0; }
+            100% { background-position: 200% 0; }
+        }
+        .animate-fade-in {
+            animation: fadeInUp 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        .animate-pulse-glow {
+            animation: pulseGlow 2.2s infinite;
+        }
+        .animate-pulse-glow-red {
+            animation: pulseGlowRed 1.8s infinite;
+        }
+        .animate-pulse-glow-green {
+            animation: pulseGlowGreen 2s infinite;
+        }
+        .animate-token-pop {
+            animation: tokenPop 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+        }
+        .hover-float {
+            transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+        .hover-float:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 12px 24px -6px rgba(0, 0, 0, 0.12), 0 6px 12px -4px rgba(0, 0, 0, 0.08);
+        }
+        .shimmer-bg {
+            background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
+            background-size: 200% 100%;
+            animation: shimmer 1.8s infinite;
+        }
+        @media print {
+            body * {
+                visibility: hidden;
+            }
+            #modal-slip-printable-area, #modal-slip-printable-area *, #live-ticket-box, #live-ticket-box * {
+                visibility: visible;
+            }
+            #modal-slip-printable-area, #live-ticket-box {
+                position: absolute;
+                left: 0;
+                top: 0;
+                width: 100%;
+                border: 2px solid #000;
+            }
         }
     </style>
 </head>
 <body class="text-gray-800 font-sans antialiased">
 
+    <!-- FLOATING TOAST NOTIFICATION POPUP CONTAINER -->
+    <div id="toast-container" class="space-y-2"></div>
+
+    <!-- ================= TOKEN SLIP PREVIEW & PDF DOWNLOAD MODAL ================= -->
+    <div id="token-slip-modal" class="fixed inset-0 bg-slate-900/75 backdrop-blur-md z-[9999] items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-slate-200 overflow-hidden space-y-0 animate-fade-in my-auto">
+            <!-- Modal Header -->
+            <div class="bg-gradient-to-r from-blue-900 via-indigo-900 to-blue-950 text-white p-5 flex justify-between items-center border-b border-blue-800">
+                <div class="flex items-center space-x-3">
+                    <div class="w-10 h-10 rounded-xl bg-blue-700/80 border border-blue-500/50 flex items-center justify-center text-xl shadow-inner">
+                        📄
+                    </div>
+                    <div>
+                        <h3 class="font-black text-base tracking-wide flex items-center gap-2">
+                            Official OPD Token Ticket Slip
+                        </h3>
+                        <p class="text-xs text-blue-200/90 font-medium">Digital Verification & Printable Pass</p>
+                    </div>
+                </div>
+                <button onclick="closeTokenSlipModal()" class="text-blue-200 hover:text-white bg-blue-800/50 hover:bg-blue-800 w-8 h-8 rounded-lg flex items-center justify-center text-lg transition font-bold cursor-pointer">
+                    ✕
+                </button>
+            </div>
+
+            <!-- Modal Printable Ticket Slip Card Body -->
+            <div id="modal-slip-printable-area" class="p-6 bg-slate-50 space-y-4">
+                <!-- Hospital & Branch Branding Header -->
+                <div class="text-center border-b border-slate-200 pb-3">
+                    <h2 id="modal_slip_hosp" class="text-lg font-black text-slate-900 uppercase tracking-wide">SMS HOSPITAL</h2>
+                    <p id="modal_slip_city" class="text-xs text-slate-600 font-bold uppercase tracking-wider">JAIPUR • MAIN OPD BLOCK</p>
+                    <p id="modal_slip_apt_id" class="text-[11px] text-blue-700 font-mono font-extrabold mt-0.5">APT ID: APT-12345</p>
+                </div>
+
+                <!-- Token Badge Banner -->
+                <div class="bg-gradient-to-br from-blue-900 to-indigo-950 text-white p-4 rounded-xl text-center shadow-md border border-blue-800 animate-pulse-glow">
+                    <span class="text-[10px] uppercase font-black tracking-widest text-blue-200/90 block">CONFIRMED OPD QUEUE TOKEN</span>
+                    <div id="modal_slip_token_no" class="text-4xl font-black font-mono tracking-tight text-white my-1 drop-shadow-sm animate-token-pop">
+                        TOKEN #12
+                    </div>
+                    <span id="modal_slip_status" class="inline-block bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 px-3 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider">
+                        🟢 Paid & Confirmed
+                    </span>
+                </div>
+
+                <!-- Two-Column Grid Details -->
+                <div class="bg-white p-4 rounded-xl border border-slate-200 space-y-2.5 text-xs shadow-sm">
+                    <div class="grid grid-cols-2 gap-2 border-b border-slate-100 pb-2">
+                        <div>
+                            <span class="text-[10px] font-bold text-slate-400 uppercase block">Patient Name</span>
+                            <strong id="modal_slip_patient" class="text-slate-900 text-sm block">Rajesh Kumar</strong>
+                        </div>
+                        <div>
+                            <span class="text-[10px] font-bold text-slate-400 uppercase block">Age / Gender</span>
+                            <span id="modal_slip_age_gender" class="text-slate-800 font-semibold block">32 Yrs / Male</span>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2 border-b border-slate-100 pb-2">
+                        <div>
+                            <span class="text-[10px] font-bold text-slate-400 uppercase block">Assigned Doctor</span>
+                            <strong id="modal_slip_doctor" class="text-blue-900 text-xs block font-extrabold">Dr. Ramesh Sharma</strong>
+                        </div>
+                        <div>
+                            <span class="text-[10px] font-bold text-slate-400 uppercase block">Department</span>
+                            <span id="modal_slip_dept" class="text-slate-800 font-semibold block">Cardiology OPD</span>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2 border-b border-slate-100 pb-2">
+                        <div>
+                            <span class="text-[10px] font-bold text-slate-400 uppercase block">Registered Mobile</span>
+                            <span id="modal_slip_mobile" class="text-slate-900 font-mono font-bold block">+91 9829012345</span>
+                        </div>
+                        <div>
+                            <span class="text-[10px] font-bold text-slate-400 uppercase block">Booking Date & Time</span>
+                            <span id="modal_slip_datetime" class="text-slate-800 font-medium block">2026-08-06 • 10:30 AM</span>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2 pt-0.5">
+                        <div>
+                            <span class="text-[10px] font-bold text-slate-400 uppercase block">Current Live Serving</span>
+                            <span id="modal_slip_live" class="text-emerald-700 font-extrabold font-mono text-sm block">#5</span>
+                        </div>
+                        <div>
+                            <span class="text-[10px] font-bold text-slate-400 uppercase block">Estimated Wait</span>
+                            <span id="modal_slip_wait" class="text-blue-700 font-extrabold block">~15 Mins</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Simulated Barcode Footer Graphic -->
+                <div class="bg-white p-3 rounded-xl border border-slate-200 text-center space-y-1">
+                    <div class="flex justify-center items-center gap-1 h-8 px-4 opacity-80">
+                        <div class="bg-slate-900 h-full w-1"></div>
+                        <div class="bg-slate-900 h-full w-2"></div>
+                        <div class="bg-slate-900 h-full w-0.5"></div>
+                        <div class="bg-slate-900 h-full w-3"></div>
+                        <div class="bg-slate-900 h-full w-1"></div>
+                        <div class="bg-slate-900 h-full w-2"></div>
+                        <div class="bg-slate-900 h-full w-0.5"></div>
+                        <div class="bg-slate-900 h-full w-4"></div>
+                        <div class="bg-slate-900 h-full w-1"></div>
+                        <div class="bg-slate-900 h-full w-2"></div>
+                        <div class="bg-slate-900 h-full w-0.5"></div>
+                        <div class="bg-slate-900 h-full w-3"></div>
+                        <div class="bg-slate-900 h-full w-1"></div>
+                        <div class="bg-slate-900 h-full w-2"></div>
+                    </div>
+                    <p class="text-[10px] font-mono text-slate-500 uppercase font-bold">DIGITAL OPD TOKEN • VERIFIED VER. 2.5</p>
+                </div>
+            </div>
+
+            <!-- Modal Action Buttons Footer -->
+            <div class="bg-slate-100 p-4 border-t border-slate-200 grid grid-cols-3 gap-2">
+                <button onclick="downloadClientPdfFromModal()" class="bg-blue-700 hover:bg-blue-800 text-white font-extrabold text-xs py-3 rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5 shadow-md hover-float">
+                    📥 Download PDF
+                </button>
+                <button onclick="window.print()" class="bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs py-3 rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5 shadow-md hover-float">
+                    🖨️ Print Ticket
+                </button>
+                <button onclick="copyModalTokenDetails()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-3 rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5 shadow-md hover-float">
+                    📋 Copy Details
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- TOP HEADER -->
-    <header class="bg-blue-900 text-white px-6 py-4 flex items-center justify-between shadow-md sticky top-0 z-50">
+    <header class="bg-blue-900 text-white px-6 py-4 flex flex-col sm:flex-row items-center justify-between shadow-md sticky top-0 z-50 gap-3">
         <div class="flex items-center space-x-3">
             <span class="text-xl font-black tracking-wide flex items-center gap-2">
                 🏥 Hospital Token Engine
@@ -24,128 +250,29 @@
                 Core Terminal
             </span>
         </div>
-        <div class="flex items-center space-x-4 text-blue-200 text-sm">
-            <i class="opacity-75">v3.2 Stable</i>
-        </div>
+
+        <!-- 3 MAIN TOP NAVIGATION TABS -->
+        <nav class="flex items-center space-x-2 bg-blue-950/60 p-1.5 rounded-xl border border-blue-800/80">
+            <button id="tab-patient-btn" onclick="switchTab('patient')" class="tab-btn active px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer">
+                👤 Patient
+            </button>
+            <button id="tab-reception-btn" onclick="switchTab('reception')" class="tab-btn bg-blue-900/40 text-blue-100 hover:bg-blue-800/50 px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer">
+                🏢 Reception
+            </button>
+            <button id="tab-hospital-btn" onclick="switchTab('hospital')" class="tab-btn bg-blue-900/40 text-blue-100 hover:bg-blue-800/50 px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer">
+                🏥 Hospital
+            </button>
+        </nav>
     </header>
 
     <!-- MAIN BODY CONTENT -->
-    <main class="max-w-6xl mx-auto p-4 sm:p-6 space-y-10 min-h-[calc(100vh-120px)]">
+    <main class="max-w-6xl mx-auto p-4 sm:p-6 space-y-8 min-h-[calc(100vh-120px)]">
 
-        <!-- SECTION 1: HOSPITAL & DOCTOR CONFIGURATION -->
-        <section id="panel-setup" class="space-y-6">
-            <div class="border-b border-gray-300 pb-2">
-                <h1 class="text-xl font-black text-blue-900 uppercase tracking-wide">🔧 Hospital & Doctor Setup</h1>
-            </div>
-
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <!-- HOSPITAL REGISTRATION COMPONENT -->
-                <div class="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
-                    <h2 class="text-blue-700 font-extrabold text-base mb-4 flex items-center">
-                        <span class="mr-2">🏢</span> Step 1: Register New Hospital Branch
-                    </h2>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <input type="text" id="h_city" placeholder="Target City Name (e.g. Jaipur)" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 focus:ring-2 focus:ring-blue-500 outline-none w-full">
-                        <input type="text" id="h_name" placeholder="Hospital Name" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 focus:ring-2 focus:ring-blue-500 outline-none w-full">
-                        <input type="text" id="h_mobile" placeholder="Contact Mobile No." class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 focus:ring-2 focus:ring-blue-500 outline-none w-full">
-                        <input type="password" id="h_password" placeholder="Set Dashboard Secret Password" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 focus:ring-2 focus:ring-blue-500 outline-none w-full">
-                    </div>
-                    <button onclick="registerHospital()" class="mt-4 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs uppercase px-5 py-3 rounded-lg tracking-wider shadow transition">
-                        Register Hospital Unit
-                    </button>
-                </div>
-
-                <!-- DOCTOR MATRIX MANAGEMENT -->
-                <div class="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
-                    <h2 class="text-blue-700 font-extrabold text-base mb-4 flex items-center">
-                        <span class="mr-2">👤</span> Step 2: Add / Manage Doctor Profile
-                    </h2>
-                    
-                    <input type="hidden" id="edit_doctor_id" value="">
-
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
-                        <input type="text" id="doc_h_city" placeholder="Target Branch City" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
-                        <input type="text" id="doc_h_name" placeholder="Target Hospital Name" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
-                        <input type="text" id="doc_name" placeholder="Doctor Name" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
-                        <input type="text" id="doc_spec" placeholder="Speciality (e.g. Heart, Physio)" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
-                        <input type="number" id="doc_time" placeholder="Avg Time Per Patient (Mins)" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full" value="5">
-                    </div>
-
-                    <h3 class="text-xs font-black uppercase text-gray-500 mb-3 tracking-wider">Weekly OPD Shift Bounds Configuration</h3>
-                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4 text-xs">
-                        <div>
-                            <label class="block text-gray-600 mb-1 font-bold">Monday:</label>
-                            <input type="text" id="opd_mon" value="9AM - 1PM" class="w-full bg-gray-50 border border-gray-300 p-2 rounded text-gray-900 text-center font-mono">
-                        </div>
-                        <div>
-                            <label class="block text-gray-600 mb-1 font-bold">Tuesday:</label>
-                            <input type="text" id="opd_tue" value="9AM - 1PM" class="w-full bg-gray-50 border border-gray-300 p-2 rounded text-gray-900 text-center font-mono">
-                        </div>
-                        <div>
-                            <label class="block text-gray-600 mb-1 font-bold">Wednesday:</label>
-                            <input type="text" id="opd_wed" value="9AM - 1PM" class="w-full bg-gray-50 border border-gray-300 p-2 rounded text-gray-900 text-center font-mono">
-                        </div>
-                        <div>
-                            <label class="block text-gray-600 mb-1 font-bold">Thursday:</label>
-                            <input type="text" id="opd_thu" value="9AM - 1PM" class="w-full bg-gray-50 border border-gray-300 p-2 rounded text-gray-900 text-center font-mono">
-                        </div>
-                        <div>
-                            <label class="block text-gray-600 mb-1 font-bold">Friday:</label>
-                            <input type="text" id="opd_fri" value="9AM - 1PM" class="w-full bg-gray-50 border border-gray-300 p-2 rounded text-gray-900 text-center font-mono">
-                        </div>
-                        <div>
-                            <label class="block text-gray-600 mb-1 font-bold">Saturday:</label>
-                            <input type="text" id="opd_sat" value="9AM - 11AM" class="w-full bg-gray-50 border border-gray-300 p-2 rounded text-gray-900 text-center font-mono">
-                        </div>
-                        <div>
-                            <label class="block text-gray-600 mb-1 font-bold">Sunday:</label>
-                            <input type="text" id="opd_sun" value="9AM - 1PM" class="w-full bg-gray-50 border border-gray-300 p-2 rounded text-gray-900 text-center font-mono">
-                        </div>
-                    </div>
-
-                    <div class="flex flex-wrap gap-3 items-center">
-                        <button id="add-doc-submit-btn" onclick="addDoctor()" class="bg-blue-600 hover:bg-blue-700 text-white font-black text-xs uppercase px-5 py-3 rounded-lg tracking-wider transition">
-                            Save Doctor Profile
-                        </button>
-                        <button id="cancel-doc-edit-btn" onclick="resetDoctorForm()" class="bg-gray-200 hover:bg-gray-300 text-gray-700 font-bold text-xs uppercase px-4 py-3 rounded-lg transition hidden">
-                            Cancel Edit
-                        </button>
-                        <button onclick="loadDoctorsListForSetup()" class="bg-gray-100 border border-gray-300 text-gray-700 hover:bg-gray-200 font-bold text-xs uppercase px-4 py-3 rounded-lg transition">
-                            Refresh Doctors List
-                        </button>
-                    </div>
-                </div>
-            </div>
-
-            <!-- REGISTERED DOCTORS DATAGRID TABLE -->
-            <div id="setup-doctors-list-box" class="bg-white p-6 rounded-xl border border-gray-200 shadow-sm hidden">
-                <h3 class="text-xs font-black uppercase text-gray-500 mb-3 tracking-wide flex items-center">
-                    📁 Registered Doctors in this Hospital
-                </h3>
-                <div class="overflow-x-auto rounded-lg border border-gray-200">
-                    <table class="w-full text-left text-xs">
-                        <thead class="bg-gray-100 text-gray-700 uppercase font-black tracking-wider border-b border-gray-200">
-                            <tr>
-                                <th class="p-3">Doctor Name</th>
-                                <th class="p-3">Speciality</th>
-                                <th class="p-3">Avg Time</th>
-                                <th class="p-3 text-right">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody id="setup-doctors-table-body" class="divide-y divide-gray-200">
-                            <!-- JS Injection Slot -->
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </section>
-
-        <hr class="border-gray-300">
-
-        <!-- SECTION 2: LIVE PATIENT BOOKING Terminal -->
-        <section id="panel-booking" class="space-y-6">
-            <div class="border-b border-gray-300 pb-2">
-                <h1 class="text-xl font-black text-blue-900 uppercase tracking-wide">🎫 Patient Token Booking</h1>
+        <!-- ================= TAB 1: PATIENT PANEL ================= -->
+        <section id="panel-patient" class="space-y-6">
+            <div class="border-b border-gray-300 pb-2 flex justify-between items-center">
+                <h1 class="text-xl font-black text-blue-900 uppercase tracking-wide">🎫 Patient Token Booking & Live Status</h1>
+                <span class="text-xs text-gray-500 font-bold">Client Booking Portal</span>
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -157,8 +284,8 @@
                     
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                         <div>
-                            <label class="block text-xs font-bold text-gray-500 mb-1">Select City</label>
-                            <input list="cities-dl" id="sb_city" onchange="onCityChange(this.value)" placeholder="Type/Select City" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
+                            <label class="block text-xs font-bold text-gray-500 mb-1">Select / Type City</label>
+                            <input list="cities-dl" id="sb_city" oninput="onCityChange(this.value)" placeholder="e.g. Jhunjhunu / Jaipur" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
                             <datalist id="cities-dl"></datalist>
                         </div>
                         <div>
@@ -169,9 +296,38 @@
                         </div>
                         <div>
                             <label class="block text-xs font-bold text-gray-500 mb-1">Select Doctor</label>
-                            <select id="sb_doctor" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
+                            <select id="sb_doctor" onchange="onDoctorSelect(this.value)" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
                                 <option value="">-- Choose Doctor --</option>
                             </select>
+                        </div>
+                    </div>
+
+                    <!-- SELECTED DOCTOR DETAIL CARD -->
+                    <div id="doc-info-card" class="bg-blue-50/70 border border-blue-200 p-4 rounded-xl hidden space-y-3 text-xs text-gray-800">
+                        <div class="flex flex-wrap justify-between items-center gap-2 border-b border-blue-200 pb-2">
+                            <div>
+                                <span class="text-gray-500 uppercase font-black tracking-wider text-[10px]">Doctor Profile</span>
+                                <h3 id="card_doc_name" class="font-black text-sm text-blue-900">Dr. Name</h3>
+                                <p id="card_doc_spec" class="text-gray-600 font-medium">Speciality</p>
+                            </div>
+                            <div class="text-right">
+                                <span id="card_doc_status" class="inline-block px-2.5 py-1 rounded-full text-[11px] font-bold bg-green-100 text-green-800">🟢 Available Today</span>
+                                <div id="card_doc_fees" class="font-black text-blue-900 text-sm mt-1">OPD Fee: ₹0</div>
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                            <div>📍 <strong>Hospital Address:</strong> <span id="card_hosp_loc">Location</span></div>
+                            <div>📞 <strong>Contact Mobile:</strong> <span id="card_hosp_mob" class="font-mono">Mobile</span></div>
+                        </div>
+                        <!-- MAP BUTTON FOR SELECTED HOSPITAL -->
+                        <div>
+                            <a id="card_hosp_map_btn" href="#" target="_blank" class="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] px-3 py-1.5 rounded-lg shadow transition">
+                                📍 Open Hospital on Google Maps 🗺️
+                            </a>
+                        </div>
+                        <div class="border-t border-blue-200 pt-2 mt-1">
+                            <span class="font-bold text-gray-700 block mb-1">🗓️ Weekly OPD Schedule:</span>
+                            <div id="card_opd_schedule" class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-mono text-[10px] text-gray-600"></div>
                         </div>
                     </div>
 
@@ -194,37 +350,60 @@
                         </div>
                     </div>
 
-                    <div>
-                        <label class="block text-xs font-bold text-gray-500 mb-1">Patient Mobile Number</label>
-                        <input type="text" id="p_mobile" placeholder="Enter Mobile Number" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full font-mono">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1">Patient Mobile Number</label>
+                            <input type="text" id="p_mobile" placeholder="Enter Mobile Number" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full font-mono">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1">Patient Address (गांव / शहर / पता)</label>
+                            <input type="text" id="p_address" placeholder="Enter Address (Village/City/Ward)" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
+                        </div>
                     </div>
+                    <p class="text-[11px] text-amber-700 font-semibold mt-1">⚠️ Rule: 1 Mobile Number can book only 1 token per doctor per day.</p>
 
-                    <button onclick="bookAppointment()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm uppercase p-3 rounded-lg tracking-wider shadow transition">
-                        Generate & Print Token Number
+                    <button onclick="bookAppointment()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm uppercase p-3.5 rounded-lg tracking-wider shadow transition cursor-pointer flex items-center justify-center gap-2">
+                        <span>Generate & Print Token Number</span> 🎟️
                     </button>
                 </div>
 
                 <!-- SIDE TRACKER & RECEIPT PANEL -->
                 <div class="space-y-6">
                     <!-- SUCCESS SLIP PRINT OUT CARD -->
-                    <div id="live-ticket-box" class="bg-white border-t-4 border-emerald-500 p-5 rounded-xl shadow-sm hidden">
-                        <div class="flex justify-between items-start border-b border-gray-200 pb-3 mb-3">
+                    <div id="live-ticket-box" class="bg-white border-t-4 border-emerald-500 p-5 rounded-xl shadow-sm hidden space-y-3">
+                        <div class="flex justify-between items-start border-b border-gray-200 pb-3">
                             <div>
                                 <h3 id="t_hosp_name" class="font-black text-base text-gray-900">Hospital Title</h3>
-                                <p id="t_hosp_mob" class="text-xs text-gray-500 font-mono">Mob: </p>
+                                <p id="t_hosp_loc" class="text-xs text-gray-600 font-semibold mt-0.5">📍 Location: </p>
+                                <p id="t_hosp_mob" class="text-xs text-gray-600 font-mono">📞 Hospital Mob: </p>
+                                <a id="t_hosp_map_btn" href="#" target="_blank" class="inline-block text-[11px] text-blue-600 font-bold hover:underline mt-1">
+                                    🗺️ Navigate on Google Maps
+                                </a>
                             </div>
                             <span class="bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest">Active Slip</span>
                         </div>
-                        <div class="grid grid-cols-2 gap-4 text-sm mb-4">
+                        
+                        <div class="grid grid-cols-2 gap-3 text-xs bg-gray-50 p-2.5 rounded-lg border border-gray-200">
                             <div>
-                                <span class="text-gray-500 block text-xs">Patient Name:</span>
-                                <strong id="t_pat_name" class="text-gray-900 text-sm">N/A</strong>
+                                <span class="text-gray-500 block text-[10px] uppercase font-bold">👤 Patient Details</span>
+                                <strong id="t_pat_name" class="text-gray-900 text-sm block">N/A</strong>
+                                <span id="t_pat_age_gender" class="text-[11px] text-gray-600 block mt-0.5">Age: N/A | Gender: N/A</span>
+                                <span id="t_pat_mob" class="text-[11px] text-gray-700 font-mono font-semibold block mt-0.5">📱 Mob: N/A</span>
+                                <span id="t_pat_address" class="text-[11px] text-gray-700 block mt-0.5 font-medium">🏠 Address: N/A</span>
                             </div>
                             <div>
-                                <span class="text-gray-500 block text-xs">Assigned Specialist:</span>
-                                <strong id="t_doc_name" class="text-blue-700 text-sm">N/A</strong>
+                                <span class="text-gray-500 block text-[10px] uppercase font-bold">🩺 Assigned Doctor</span>
+                                <strong id="t_doc_name" class="text-blue-700 text-sm block">N/A</strong>
+                                <span id="t_doc_spec" class="block text-[10px] text-gray-500 font-semibold">Spec</span>
+                                <span id="t_doc_avail_badge" class="block text-[10px] font-bold text-green-700 mt-0.5">🟢 Available Today</span>
                             </div>
                         </div>
+
+                        <div class="flex justify-between items-center bg-blue-50 p-2.5 rounded-lg text-xs font-bold text-blue-900 border border-blue-200">
+                            <span>OPD Consultation Fee:</span>
+                            <span id="t_opd_fee" class="font-mono text-sm">₹0</span>
+                        </div>
+
                         <div class="grid grid-cols-3 gap-2 text-center bg-gray-50 p-3 rounded-lg border border-gray-200">
                             <div class="border-r border-gray-200">
                                 <span class="text-[10px] text-gray-500 block uppercase font-bold">Token No.</span>
@@ -239,6 +418,26 @@
                                 <span id="t_wait" class="text-xs font-black text-blue-600 uppercase mt-1 block">0 Mins</span>
                             </div>
                         </div>
+
+                        <!-- SLIP ACTION BUTTONS: DOWNLOAD PDF, PRINT, CANCEL -->
+                        <div class="grid grid-cols-2 gap-2 pt-1">
+                            <button onclick="downloadTokenSlipPDF()" class="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs py-2 rounded-lg transition cursor-pointer flex items-center justify-center gap-1">
+                                📥 PDF Slip
+                            </button>
+                            <button onclick="window.print()" class="bg-gray-800 hover:bg-gray-700 text-white font-bold text-xs py-2 rounded-lg transition cursor-pointer flex items-center justify-center gap-1">
+                                🖨️ Print Slip
+                            </button>
+                        </div>
+
+                        <!-- TOKEN ACTIONS -->
+                        <div class="grid grid-cols-2 gap-2">
+                            <button onclick="downloadTokenSlipPDF()" class="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs uppercase py-2.5 rounded-lg transition cursor-pointer flex items-center justify-center gap-1 shadow">
+                                Download Slip 📄
+                            </button>
+                            <button onclick="cancelCurrentTicket()" class="bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 font-bold text-xs uppercase py-2.5 rounded-lg transition cursor-pointer flex items-center justify-center gap-1">
+                                Cancel Token ❌
+                            </button>
+                        </div>
                     </div>
 
                     <!-- QUEUE TRACKER -->
@@ -246,33 +445,66 @@
                         <h3 class="text-xs font-black uppercase text-gray-500 tracking-wider">🔍 Live Remote Queue Tracker</h3>
                         <div class="flex flex-col gap-2">
                             <input type="text" id="track_mobile" placeholder="Enter Registered Mobile" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none font-mono">
-                            <button onclick="trackPatientBooking()" class="bg-gray-800 hover:bg-gray-700 text-white font-black text-xs uppercase py-3 rounded-lg transition">Track Status</button>
+                            <button onclick="trackPatientBooking()" class="bg-gray-800 hover:bg-gray-700 text-white font-black text-xs uppercase py-3 rounded-lg transition cursor-pointer">Track Status</button>
                         </div>
 
-                        <div id="tracker-result-card" class="mt-4 p-4 bg-gray-50 border border-gray-200 rounded-lg hidden">
-                            <div class="flex justify-between items-center mb-2">
+                        <div id="tracker-result-card" class="mt-4 p-4 bg-gray-50 border border-gray-200 rounded-lg hidden space-y-3">
+                            <div class="flex justify-between items-start border-b border-gray-200 pb-2">
                                 <div>
-                                    <span class="text-xs text-gray-500 block">Location</span>
-                                    <strong id="tr_hosp" class="text-gray-900 text-sm">Hospital</strong>
+                                    <strong id="tr_hosp" class="text-gray-900 text-sm font-black block">Hospital</strong>
+                                    <p id="tr_hosp_loc" class="text-xs text-gray-600 font-semibold">📍 Location: </p>
+                                    <p id="tr_hosp_mob" class="text-xs text-gray-600 font-mono">📞 Hospital Mob: </p>
+                                    <a id="tr_hosp_map_btn" href="#" target="_blank" class="inline-block text-[11px] text-blue-600 font-bold hover:underline mt-1">
+                                        📍 Open Hospital Map 🗺️
+                                    </a>
                                 </div>
                                 <div class="text-right">
-                                    <span class="text-xs text-gray-500 block">Token Position</span>
-                                    <span id="tr_token" class="text-lg font-black text-emerald-600 font-mono">#0</span>
+                                    <span class="text-[10px] text-gray-500 block uppercase font-bold">Token</span>
+                                    <span id="tr_token" class="text-2xl font-black text-emerald-600 font-mono">#0</span>
                                 </div>
                             </div>
-                            <div class="grid grid-cols-3 gap-2 mt-3 text-center border-t border-gray-200 pt-3">
+
+                            <div class="bg-blue-50/70 p-2.5 rounded-lg border border-blue-100 space-y-1">
+                                <div class="text-xs text-blue-900 font-bold">🩺 Doctor: <span id="tr_doc" class="text-blue-700">Dr. Name</span></div>
+                                <div id="tr_avail" class="text-[11px] font-bold text-green-700">🟢 Doctor Available Today</div>
+                            </div>
+
+                            <div class="bg-white p-2.5 rounded-lg border border-gray-200 grid grid-cols-2 gap-2 text-xs">
                                 <div>
-                                    <span class="text-[10px] text-gray-500 block">Ongoing Live</span>
-                                    <span id="tr_live" class="font-black text-gray-900 font-mono">#0</span>
+                                    <span class="text-[10px] text-gray-500 uppercase font-bold block">👤 Patient Details</span>
+                                    <strong id="tr_pat_name" class="text-gray-900 text-xs block">Patient Name</strong>
+                                    <span id="tr_pat_age_gender" class="text-[10px] text-gray-600 block mt-0.5">Age: N/A | Gender: N/A</span>
+                                    <span id="tr_pat_address" class="text-[10px] text-gray-700 block mt-0.5 font-medium">🏠 Address: N/A</span>
                                 </div>
                                 <div>
-                                    <span class="text-[10px] text-gray-500 block">Est Wait</span>
-                                    <span id="tr_wait" class="font-black text-blue-600 font-mono">0 Mins</span>
+                                    <span class="text-[10px] text-gray-500 uppercase font-bold block">📱 Registered Mobile</span>
+                                    <span id="tr_pat_mob" class="text-xs font-mono text-gray-800 font-semibold block mt-0.5">Mobile</span>
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-3 gap-2 text-center border-t border-b border-gray-200 py-2.5">
+                                <div>
+                                    <span class="text-[10px] text-gray-500 block uppercase font-bold">Ongoing Live</span>
+                                    <span id="tr_live" class="font-black text-gray-900 font-mono text-base">#0</span>
                                 </div>
                                 <div>
-                                    <span class="text-[10px] text-gray-500 block">Status</span>
-                                    <span id="tr_status" class="inline-block mt-0.5 text-xs font-bold font-mono">Unpaid</span>
+                                    <span class="text-[10px] text-gray-500 block uppercase font-bold">Est Wait</span>
+                                    <span id="tr_wait" class="font-black text-blue-600 font-mono text-xs">0 Mins</span>
                                 </div>
+                                <div>
+                                    <span class="text-[10px] text-gray-500 block uppercase font-bold">Status</span>
+                                    <span id="tr_status" class="inline-block text-[11px] font-bold font-mono">Unpaid</span>
+                                </div>
+                            </div>
+
+                            <!-- TRACKER ACTIONS -->
+                            <div class="grid grid-cols-2 gap-2 pt-1">
+                                <button onclick="downloadTokenSlipPDF(trackedTicketData)" class="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs uppercase py-2 rounded transition cursor-pointer flex items-center justify-center gap-1 shadow">
+                                    Download Slip 📄
+                                </button>
+                                <button id="tr_cancel_btn" onclick="cancelTrackedToken()" class="bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 font-bold text-xs uppercase py-2 rounded transition cursor-pointer flex items-center justify-center gap-1">
+                                    Cancel Token ❌
+                                </button>
                             </div>
                         </div>
                     </div>
@@ -280,12 +512,12 @@
             </div>
         </section>
 
-        <hr class="border-gray-300">
 
-        <!-- SECTION 3: RECEPTION CONTROL ENGINE DESK -->
-        <section id="panel-reception" class="space-y-6">
-            <div class="border-b border-gray-300 pb-2">
+        <!-- ================= TAB 2: RECEPTION PANEL ================= -->
+        <section id="panel-reception" class="space-y-6 hidden">
+            <div class="border-b border-gray-300 pb-2 flex justify-between items-center">
                 <h1 class="text-xl font-black text-blue-900 uppercase tracking-wide">🏢 Reception Control Desk</h1>
+                <span class="text-xs text-gray-500 font-bold">Staff Command Center</span>
             </div>
 
             <div class="bg-white p-6 rounded-xl border border-gray-200 shadow-sm">
@@ -295,7 +527,7 @@
                 <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 mb-4">
                     <div>
                         <label class="block text-xs font-bold text-gray-500 mb-1">Branch City</label>
-                        <input list="rec-cities-dl" id="rec_city" onchange="onReceptionCityChange(this.value)" placeholder="Type/Select City" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
+                        <input list="rec-cities-dl" id="rec_city" oninput="onReceptionCityChange(this.value)" placeholder="Type/Select City" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
                         <datalist id="rec-cities-dl"></datalist>
                     </div>
                     <div>
@@ -305,8 +537,8 @@
                         </select>
                     </div>
                     <div>
-                        <label class="block text-xs font-bold text-gray-500 mb-1">Target Specialist</label>
-                        <select id="rec_doctor" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
+                        <label class="block text-xs font-bold text-gray-500 mb-1">Target Specialist Doctor</label>
+                        <select id="rec_doctor" onchange="loadReceptionPanel(true)" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
                             <option value="">-- Choose Doctor --</option>
                         </select>
                     </div>
@@ -315,18 +547,18 @@
                         <input type="password" id="rec_pass" placeholder="Secret Token Pin" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
                     </div>
                 </div>
-                <button onclick="loadReceptionPanel()" class="w-full bg-blue-900 hover:bg-blue-800 text-white font-black text-xs uppercase p-3 rounded-lg tracking-wider transition shadow">
-                    Unlock Live Control Deck & Ledger
+                <button onclick="loadReceptionPanel()" class="w-full bg-blue-900 hover:bg-blue-800 text-white font-black text-xs uppercase p-3.5 rounded-lg tracking-wider transition shadow cursor-pointer">
+                    Unlock Live Control Deck & Ledger 🔓
                 </button>
             </div>
 
-            <!-- MAIN RECEPTION INTERFACE (HIDDEN BY DEFAULT UNTIL AUTH) -->
+            <!-- MAIN RECEPTION INTERFACE (HIDDEN UNTIL AUTH) -->
             <div id="reception-live-panel" class="space-y-6 hidden">
                 
                 <!-- EMERGENCY BANNER -->
-                <div id="emergency-banner" class="bg-red-100 border border-red-400 text-red-700 p-4 rounded-xl text-center animate-pulse hidden">
-                    <strong class="block text-base">🚨 🚨 EMERGENCY PROTOCOL ACTIVE 🚨 🚨</strong>
-                    <span class="text-xs opacity-80">Grid lock engaged. All dynamic timer estimates have been overridden.</span>
+                <div id="emergency-banner" class="bg-red-600 text-white p-4 rounded-xl text-center shadow-lg animate-pulse hidden">
+                    <strong class="block text-lg font-black tracking-wide">🚨 🚨 EMERGENCY PROTOCOL ACTIVE 🚨 🚨</strong>
+                    <span class="text-xs opacity-90">All dynamic patient timer estimates are stopped and displayed as EMERGENCY!</span>
                 </div>
 
                 <!-- CORE CONTROL ACTIONS HUB -->
@@ -335,16 +567,36 @@
                     <div class="bg-white border border-gray-200 p-6 rounded-xl text-center flex flex-col justify-center items-center shadow-sm">
                         <span class="text-gray-500 text-xs font-black uppercase tracking-wider block mb-1">Current Live Token</span>
                         <div id="rec-live-number-badge" class="text-5xl font-black text-amber-600 font-mono tracking-tighter">#1</div>
+                        <div id="rec-doc-fees-badge" class="text-xs font-bold text-blue-700 mt-2">OPD Fee: ₹0</div>
+                        <div id="rec-doc-status-badge" class="text-xs font-extrabold text-green-700 mt-1 bg-green-50 px-2.5 py-1 rounded-full border border-green-200">Doctor: 🟢 Available</div>
                     </div>
 
                     <!-- INTERCEPT COMMAND CONTROLS -->
                     <div class="bg-white border border-gray-200 p-6 rounded-xl flex flex-col justify-center space-y-3 shadow-sm md:col-span-2">
-                        <div class="grid grid-cols-2 gap-3">
-                            <button onclick="triggerReceptionAction('next')" class="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm uppercase py-4 rounded-xl tracking-wide transition shadow">
-                                Call NEXT Patient 🔊
+                        <span class="text-xs font-black uppercase text-gray-500 tracking-wider">🎛️ Realtime Reception Intercept Actions</span>
+                        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+                            <button onclick="triggerReceptionAction('next')" class="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs uppercase py-3 px-2 rounded-xl tracking-wide transition shadow cursor-pointer flex items-center justify-center gap-1 col-span-2 sm:col-span-1">
+                                Call NEXT 🔊
                             </button>
-                            <button onclick="triggerReceptionAction('emergency')" class="bg-red-600 hover:bg-red-700 text-white font-black text-sm uppercase py-4 rounded-xl tracking-wide transition shadow">
-                                🚨 TRIGGER EMERGENCY
+                            
+                            <!-- EMERGENCY ON BUTTON -->
+                            <button onclick="triggerReceptionAction('emergency_on')" class="bg-red-600 hover:bg-red-700 text-white font-black text-xs uppercase py-3 px-2 rounded-xl tracking-wide transition shadow cursor-pointer flex items-center justify-center gap-1">
+                                🚨 Emergency ON
+                            </button>
+
+                            <!-- EMERGENCY OFF BUTTON -->
+                            <button onclick="triggerReceptionAction('emergency_off')" class="bg-gray-800 hover:bg-gray-700 text-white font-black text-xs uppercase py-3 px-2 rounded-xl tracking-wide transition shadow cursor-pointer flex items-center justify-center gap-1">
+                                ✅ Emergency OFF
+                            </button>
+
+                            <!-- DOCTOR AVAILABLE BUTTON -->
+                            <button onclick="triggerReceptionAction('set_available')" class="bg-emerald-100 hover:bg-emerald-200 text-emerald-800 border border-emerald-300 font-black text-xs uppercase py-3 px-2 rounded-xl tracking-wide transition shadow cursor-pointer flex items-center justify-center gap-1">
+                                🟢 Doctor Available
+                            </button>
+
+                            <!-- DOCTOR NOT AVAILABLE BUTTON -->
+                            <button onclick="triggerReceptionAction('set_unavailable')" class="bg-rose-100 hover:bg-rose-200 text-rose-800 border border-rose-300 font-black text-xs uppercase py-3 px-2 rounded-xl tracking-wide transition shadow cursor-pointer flex items-center justify-center gap-1">
+                                🔴 Doctor Not Available
                             </button>
                         </div>
                     </div>
@@ -359,30 +611,31 @@
                         <select id="rec_p_gender" class="bg-gray-50 text-xs p-3 rounded-lg border border-gray-300 text-gray-900 outline-none">
                             <option value="Male">Male</option>
                             <option value="Female">Female</option>
+                            <option value="Other">Other</option>
                         </select>
                     </div>
                     <div>
                         <input type="text" id="rec_p_mobile" placeholder="Patient Mobile Number" class="bg-gray-50 text-xs p-3 rounded-lg border border-gray-300 text-gray-900 outline-none w-full font-mono">
                     </div>
                     <div class="flex items-center space-x-3">
-                        <button onclick="addCounterPatient('Unpaid')" class="bg-gray-100 hover:bg-gray-200 text-amber-600 border border-gray-300 font-bold text-xs uppercase px-4 py-2.5 rounded transition">
+                        <button onclick="addCounterPatient('Unpaid')" class="bg-gray-100 hover:bg-gray-200 text-amber-700 border border-gray-300 font-bold text-xs uppercase px-4 py-2.5 rounded transition cursor-pointer">
                             Book Spot (Unpaid)
                         </button>
-                        <button onclick="addCounterPatient('Paid')" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs uppercase px-4 py-2.5 rounded transition">
+                        <button onclick="addCounterPatient('Paid')" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs uppercase px-4 py-2.5 rounded transition cursor-pointer">
                             Book Spot (Paid Directly)
                         </button>
                     </div>
                 </div>
 
-                <!-- EXCEL / REPORTLAB PDF LEDGER GENERATOR -->
+                <!-- EXCEL / PDF LEDGER GENERATOR -->
                 <div class="bg-white border border-gray-200 p-6 rounded-xl shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
                     <div>
-                        <h3 class="font-extrabold text-sm text-gray-900">Download Monthly Accounts & Token Ledger</h3>
-                        <p class="text-xs text-gray-500">Generates custom ReportLab PDF formatting layout sheet instantly.</p>
+                        <h3 class="font-extrabold text-sm text-gray-900">Download Monthly Accounts & Token Ledger PDF</h3>
+                        <p class="text-xs text-gray-500">Generates instant PDF report for selected month & doctor.</p>
                     </div>
                     <div class="flex items-center space-x-3">
                         <input type="month" id="report_month" class="bg-gray-50 border border-gray-300 text-xs p-2.5 rounded-lg text-gray-900 font-mono outline-none">
-                        <button onclick="downloadReportPDF()" class="bg-blue-900 hover:bg-blue-800 text-white font-black text-xs uppercase px-4 py-2.5 rounded-lg transition tracking-wider shadow">
+                        <button onclick="downloadReportPDF()" class="bg-blue-900 hover:bg-blue-800 text-white font-black text-xs uppercase px-4 py-2.5 rounded-lg transition tracking-wider shadow cursor-pointer">
                             Get PDF Report 📥
                         </button>
                     </div>
@@ -390,8 +643,9 @@
 
                 <!-- LIVE INTERACTIVE QUEUE TABLE FOR THE DAY -->
                 <div class="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm">
-                    <div class="bg-gray-50 p-4 border-b border-gray-200">
-                        <h3 class="text-xs font-black uppercase text-gray-700 tracking-wide">👥 Today's Realtime Appointments Feed Ledger</h3>
+                    <div class="bg-gray-50 p-4 border-b border-gray-200 flex justify-between items-center">
+                        <h3 class="text-xs font-black uppercase text-gray-700 tracking-wide">👥 Today's Realtime Appointments Queue Ledger</h3>
+                        <button onclick="loadReceptionPanel(true)" class="text-xs bg-gray-200 hover:bg-gray-300 font-bold px-3 py-1 rounded cursor-pointer">🔄 Refresh List</button>
                     </div>
                     <div class="overflow-x-auto">
                         <table class="w-full text-left text-sm">
@@ -414,40 +668,406 @@
             </div>
         </section>
 
+
+        <!-- ================= TAB 3: HOSPITAL SETUP PANEL ================= -->
+        <section id="panel-hospital" class="space-y-6 hidden">
+            <div class="border-b border-gray-300 pb-2 flex justify-between items-center">
+                <h1 class="text-xl font-black text-blue-900 uppercase tracking-wide">🔧 Hospital & Doctor Setup</h1>
+                <span class="text-xs text-gray-500 font-bold">Admin Configuration</span>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <!-- HOSPITAL REGISTRATION COMPONENT -->
+                <div class="bg-white p-6 rounded-xl border border-gray-200 shadow-sm space-y-4">
+                    <h2 class="text-blue-700 font-extrabold text-base mb-2 flex items-center">
+                        <span class="mr-2">🏢</span> Step 1: Register New Hospital Branch
+                    </h2>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1">Target City</label>
+                            <input type="text" id="h_city" onchange="autoFillMapUrl()" placeholder="Target City Name (e.g. Jhunjhunu)" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1">Hospital Name</label>
+                            <input type="text" id="h_name" onchange="autoFillMapUrl()" placeholder="Hospital Name" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
+                        </div>
+                        <div class="sm:col-span-2">
+                            <label class="block text-xs font-bold text-gray-500 mb-1">Hospital Location / Full Address</label>
+                            <input type="text" id="h_location" onchange="autoFillMapUrl()" placeholder="e.g. Station Road, Near City Bus Stand" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
+                        </div>
+                        <div class="sm:col-span-2">
+                            <label class="block text-xs font-bold text-gray-500 mb-1">📍 Google Maps Link / Location URL</label>
+                            <div class="flex gap-2">
+                                <input type="text" id="h_map_url" placeholder="https://maps.google.com/?q=..." class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full font-mono text-xs">
+                                <button type="button" onclick="openMapPicker()" class="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs px-3 py-2 rounded-lg cursor-pointer whitespace-nowrap">
+                                    🗺️ Search Map
+                                </button>
+                                <button type="button" onclick="detectGPSLocation()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-3 py-2 rounded-lg cursor-pointer whitespace-nowrap">
+                                    📍 GPS
+                                </button>
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1">Contact Mobile No.</label>
+                            <input type="text" id="h_mobile" placeholder="Contact Mobile No." class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full font-mono">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1">Secret Dashboard Password</label>
+                            <input type="password" id="h_password" placeholder="Set Password" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
+                        </div>
+                    </div>
+                    <button onclick="registerHospital()" class="mt-2 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs uppercase px-5 py-3 rounded-lg tracking-wider shadow transition cursor-pointer">
+                        Register Hospital Unit 🏢
+                    </button>
+                </div>
+
+                <!-- DOCTOR MATRIX MANAGEMENT -->
+                <div class="bg-white p-6 rounded-xl border border-gray-200 shadow-sm space-y-4">
+                    <h2 class="text-blue-700 font-extrabold text-base mb-2 flex items-center">
+                        <span class="mr-2">👤</span> Step 2: Add / Manage Doctor Profile
+                    </h2>
+                    
+                    <input type="hidden" id="edit_doctor_id" value="">
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1">Branch City</label>
+                            <input type="text" id="doc_h_city" placeholder="Target Branch City" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1">Hospital Name</label>
+                            <input type="text" id="doc_h_name" placeholder="Target Hospital Name" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1">Doctor Name</label>
+                            <input type="text" id="doc_name" placeholder="Dr. Name" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1">Speciality</label>
+                            <input type="text" id="doc_spec" placeholder="Speciality (e.g. Cardiology)" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1">Avg Time Per Patient (Mins)</label>
+                            <input type="number" id="doc_time" placeholder="Mins" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full" value="5">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1">OPD Consultation Fees (₹)</label>
+                            <input type="number" id="doc_fees" placeholder="OPD Charge in ₹" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full font-mono" value="200">
+                        </div>
+                    </div>
+
+                    <h3 class="text-xs font-black uppercase text-gray-500 mt-2 mb-1 tracking-wider">Weekly OPD Shift Schedule</h3>
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                        <div>
+                            <label class="block text-gray-600 font-bold">Mon:</label>
+                            <input type="text" id="opd_mon" value="9AM - 1PM" class="w-full bg-gray-50 border border-gray-300 p-2 rounded text-gray-900 text-center font-mono">
+                        </div>
+                        <div>
+                            <label class="block text-gray-600 font-bold">Tue:</label>
+                            <input type="text" id="opd_tue" value="9AM - 1PM" class="w-full bg-gray-50 border border-gray-300 p-2 rounded text-gray-900 text-center font-mono">
+                        </div>
+                        <div>
+                            <label class="block text-gray-600 font-bold">Wed:</label>
+                            <input type="text" id="opd_wed" value="9AM - 1PM" class="w-full bg-gray-50 border border-gray-300 p-2 rounded text-gray-900 text-center font-mono">
+                        </div>
+                        <div>
+                            <label class="block text-gray-600 font-bold">Thu:</label>
+                            <input type="text" id="opd_thu" value="9AM - 1PM" class="w-full bg-gray-50 border border-gray-300 p-2 rounded text-gray-900 text-center font-mono">
+                        </div>
+                        <div>
+                            <label class="block text-gray-600 font-bold">Fri:</label>
+                            <input type="text" id="opd_fri" value="9AM - 1PM" class="w-full bg-gray-50 border border-gray-300 p-2 rounded text-gray-900 text-center font-mono">
+                        </div>
+                        <div>
+                            <label class="block text-gray-600 font-bold">Sat:</label>
+                            <input type="text" id="opd_sat" value="9AM - 11AM" class="w-full bg-gray-50 border border-gray-300 p-2 rounded text-gray-900 text-center font-mono">
+                        </div>
+                        <div class="col-span-2 sm:col-span-2">
+                            <label class="block text-gray-600 font-bold">Sun:</label>
+                            <input type="text" id="opd_sun" value="Closed" class="w-full bg-gray-50 border border-gray-300 p-2 rounded text-gray-900 text-center font-mono">
+                        </div>
+                    </div>
+
+                    <div class="flex flex-wrap gap-3 items-center pt-2">
+                        <button id="add-doc-submit-btn" onclick="addDoctor()" class="bg-blue-600 hover:bg-blue-700 text-white font-black text-xs uppercase px-5 py-3 rounded-lg tracking-wider transition cursor-pointer">
+                            Save Doctor Profile
+                        </button>
+                        <button id="cancel-doc-edit-btn" onclick="resetDoctorForm()" class="bg-gray-200 hover:bg-gray-300 text-gray-700 font-bold text-xs uppercase px-4 py-3 rounded-lg transition hidden cursor-pointer">
+                            Cancel Edit
+                        </button>
+                        <button onclick="loadDoctorsListForSetup()" class="bg-gray-100 border border-gray-300 text-gray-700 hover:bg-gray-200 font-bold text-xs uppercase px-4 py-3 rounded-lg transition cursor-pointer">
+                            View Doctors List
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- REGISTERED DOCTORS DATAGRID TABLE -->
+            <div id="setup-doctors-list-box" class="bg-white p-6 rounded-xl border border-gray-200 shadow-sm hidden">
+                <h3 class="text-xs font-black uppercase text-gray-500 mb-3 tracking-wide flex items-center">
+                    📁 Registered Doctors List
+                </h3>
+                <div class="overflow-x-auto rounded-lg border border-gray-200">
+                    <table class="w-full text-left text-xs">
+                        <thead class="bg-gray-100 text-gray-700 uppercase font-black tracking-wider border-b border-gray-200">
+                            <tr>
+                                <th class="p-3">Doctor Name</th>
+                                <th class="p-3">Speciality</th>
+                                <th class="p-3">Avg Time</th>
+                                <th class="p-3">OPD Fees</th>
+                                <th class="p-3">Status</th>
+                                <th class="p-3 text-right">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="setup-doctors-table-body" class="divide-y divide-gray-200">
+                            <!-- JS Injection Slot -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
     </main>
 
-    <!-- FLOATING SYSTEM FOOTER -->
-    <footer class="text-center text-[10px] text-gray-500 pb-6 border-t border-gray-200 pt-4 max-w-6xl mx-auto">
-        Hospital Token Engine Terminal Protocol Protected • Powered by FastAPI & MongoDB Reactive Stream Engine
+    <!-- FLOATING FOOTER -->
+    <footer class="text-center text-[11px] text-gray-500 pb-6 border-t border-gray-200 pt-4 max-w-6xl mx-auto">
+        Hospital Mega App • Powered by Python FastAPI & MongoDB
     </footer>
 
-    <!-- INTERACTION LOGIC CONTROL HUB SCRIPT -->
+    <!-- INTERACTION LOGIC SCRIPT -->
     <script>
         const API_URL = "https://hospital-token-backend-tuv6.onrender.com/api";
+
         let localDoctorsCache = [];
+        let selectedDoctorData = null;
+        let currentTicketData = null;
+        let trackedTicketData = null;
+
+        function getBackendBaseUrl() {
+            return API_URL.replace(/\/api\/?$/, '');
+        }
+
+        // Production API helper: always use the deployed FastAPI backend.
+        // Do not fall back to the frontend origin because that creates misleading 404s.
+        async function apiFetch(endpointPath, options = {}) {
+            let cleanPath = endpointPath.startsWith('/') ? endpointPath : '/' + endpointPath;
+            if (cleanPath.startsWith('/api/')) cleanPath = cleanPath.substring(4);
+            if (cleanPath === '/api') cleanPath = '/';
+            const url = `${API_URL.replace(/\/+$/, '')}${cleanPath}`;
+
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 30000);
+
+            try {
+                const headers = {
+                    ...(options.body && typeof options.body === 'string' ? {'Content-Type': 'application/json'} : {}),
+                    ...(options.headers || {})
+                };
+                const res = await fetch(url, { ...options, headers, signal: controller.signal });
+                return res;
+            } catch (err) {
+                if (err.name === 'AbortError') {
+                    throw new Error('Backend request timed out. Render may be waking up; please try again.');
+                }
+                console.error(`Fetch error for ${url}:`, err);
+                throw new Error('Backend server is unreachable. Check the Render deployment.');
+            } finally {
+                clearTimeout(timeoutId);
+            }
+        }
+
+        // Custom Popup Alert Toast Function for EVERY Action
+        function showPopup(msg, isError = false) {
+            let cleanMsg = msg;
+            if (typeof msg === 'object' && msg !== null) {
+                cleanMsg = msg.detail || msg.message || msg.error || JSON.stringify(msg);
+            } else {
+                cleanMsg = String(msg || 'Notification');
+            }
+
+            // 1. Render Toast Banner UI
+            const container = document.getElementById('toast-container');
+            if (container) {
+                const toast = document.createElement('div');
+                toast.className = `toast-msg p-4 rounded-xl shadow-xl flex items-center justify-between gap-3 text-xs font-bold ${
+                    isError 
+                        ? 'bg-red-600 text-white border border-red-700' 
+                        : 'bg-blue-900 text-white border border-blue-800'
+                }`;
+                toast.innerHTML = `
+                    <div class="flex items-center gap-2">
+                        <span class="text-base">${isError ? "❌" : "✅"}</span>
+                        <span>${cleanMsg}</span>
+                    </div>
+                    <button onclick="this.parentElement.remove()" class="text-white/80 hover:text-white font-mono font-bold text-sm ml-2 cursor-pointer">✕</button>
+                `;
+                container.appendChild(toast);
+                setTimeout(() => {
+                    if (toast.parentElement) toast.remove();
+                }, 4000);
+            }
+
+            console.log((isError ? "❌ ERROR: " : "✅ SUCCESS: ") + cleanMsg);
+        }
 
         window.addEventListener('DOMContentLoaded', () => {
             const now = new Date();
             document.getElementById('report_month').value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-            // Load initial configurations immediately
             loadGlobalCities();
+
+            // Background Realtime Polling Interval (Every 4s)
+            setInterval(async () => {
+                try {
+                    // Update Active Patient Ticket Slip
+                    const liveTicketBox = document.getElementById('live-ticket-box');
+                    if (currentTicketData && liveTicketBox && !liveTicketBox.classList.contains('hidden')) {
+                        const res = await apiFetch(`/patient/track/${encodeURIComponent(currentTicketData.mobile)}`);
+                        if (res.ok) {
+                            const data = await res.json();
+                            document.getElementById('t_live').innerText = `#${data.live_ongoing}`;
+                            const isEm = data.is_emergency || data.wait_time_mins === "Doctor in Emergency" || data.wait_time_mins === "EMERGENCY";
+                            const waitEl = document.getElementById('t_wait');
+                            const slipDocBadge = document.getElementById('t_doc_avail_badge');
+
+                            if (isEm) {
+                                if (waitEl) {
+                                    waitEl.innerText = "🚨 Doctor in Emergency (Queue Paused ⏸️)";
+                                    waitEl.className = "text-xs font-black text-red-600 uppercase mt-1 block animate-pulse";
+                                }
+                                if (slipDocBadge) {
+                                    slipDocBadge.innerText = "🚨 Doctor in Emergency";
+                                    slipDocBadge.className = "block text-[10px] font-bold text-red-600 mt-0.5 animate-pulse";
+                                }
+                            } else if (data.doctor_available === false) {
+                                if (waitEl) {
+                                    waitEl.innerText = "🔴 Doctor Not Available Today";
+                                    waitEl.className = "text-xs font-black text-rose-600 uppercase mt-1 block";
+                                }
+                                if (slipDocBadge) {
+                                    slipDocBadge.innerText = "🔴 Doctor Not Available Today";
+                                    slipDocBadge.className = "block text-[10px] font-bold text-red-600 mt-0.5";
+                                }
+                            } else {
+                                if (waitEl) {
+                                    waitEl.innerText = `${data.wait_time_mins} Mins`;
+                                    waitEl.className = "text-xs font-black text-blue-600 uppercase mt-1 block";
+                                }
+                                if (slipDocBadge) {
+                                    slipDocBadge.innerText = "🟢 Available Today";
+                                    slipDocBadge.className = "block text-[10px] font-bold text-green-700 mt-0.5";
+                                }
+                            }
+
+                            if (data.current_status === "Cancelled" && waitEl) {
+                                waitEl.innerText = "❌ CANCELLED";
+                            }
+                        }
+                    }
+
+                    // Update Tracker Result Card
+                    const trackerCard = document.getElementById('tracker-result-card');
+                    const mobInput = document.getElementById('track_mobile');
+                    if (trackedTicketData && trackerCard && !trackerCard.classList.contains('hidden') && mobInput && mobInput.value) {
+                        const res = await apiFetch(`/patient/track/${encodeURIComponent(mobInput.value.trim())}`);
+                        if (res.ok) {
+                            const data = await res.json();
+                            trackedTicketData = data;
+                            document.getElementById('tr_live').innerText = `#${data.live_ongoing}`;
+                            const isEm = data.is_emergency || data.wait_time_mins === "Doctor in Emergency" || data.wait_time_mins === "EMERGENCY";
+                            const trWaitEl = document.getElementById('tr_wait');
+                            const trAvailEl = document.getElementById('tr_avail');
+
+                            if (isEm) {
+                                if (trWaitEl) {
+                                    trWaitEl.innerText = "🚨 Abhi Doctor Emergency Mein Hain (Queue Paused ⏸️)";
+                                    trWaitEl.className = "font-black text-red-600 font-mono text-xs animate-pulse";
+                                }
+                                if (trAvailEl) {
+                                    trAvailEl.innerText = "🚨 Doctor in Emergency (Queue Paused ⏸️)";
+                                    trAvailEl.className = "text-[11px] font-extrabold text-red-600 animate-pulse block mt-0.5";
+                                }
+                            } else if (data.doctor_available === false) {
+                                if (trWaitEl) {
+                                    trWaitEl.innerText = "🔴 Doctor Not Available Today";
+                                    trWaitEl.className = "font-black text-rose-600 font-mono text-xs";
+                                }
+                                if (trAvailEl) {
+                                    trAvailEl.innerText = "🔴 Doctor Not Available Today (Abhi Doctor Available Nahi Hain)";
+                                    trAvailEl.className = "text-[11px] font-bold text-red-600 block mt-0.5";
+                                }
+                            } else {
+                                if (trWaitEl) {
+                                    trWaitEl.innerText = `${data.wait_time_mins} Mins`;
+                                    trWaitEl.className = "font-black text-blue-600 font-mono";
+                                }
+                                if (trAvailEl) {
+                                    trAvailEl.innerText = "🟢 Doctor Available Today";
+                                    trAvailEl.className = "text-[11px] font-bold text-green-700 block mt-0.5";
+                                }
+                            }
+
+                            document.getElementById('tr_status').innerText = data.current_status;
+                            document.getElementById('tr_status').className = data.current_status === "Paid" ? "inline-block text-[11px] font-bold font-mono text-emerald-600" : (data.current_status === "Cancelled" ? "inline-block text-[11px] font-bold font-mono text-red-600" : "inline-block text-[11px] font-bold font-mono text-amber-600");
+
+                            if (data.current_status === "Cancelled") {
+                                document.getElementById('tr_cancel_btn').classList.add('hidden');
+                            }
+                        }
+                    }
+
+                    // Update Reception Panel Ledger
+                    const recPanel = document.getElementById('reception-live-panel');
+                    if (recPanel && !recPanel.classList.contains('hidden')) {
+                        const pass = document.getElementById('rec_pass').value;
+                        if (pass) {
+                            loadReceptionPanel(true);
+                        }
+                    }
+                } catch(e) {
+                    // Catch background poll errors
+                }
+            }, 4000);
         });
 
-        async function loadGlobalCities() {
-            const res = await fetch(`${API_URL}/meta/cities`);
-            const cities = await res.json();
-            const dl = document.getElementById('cities-dl');
-            const rdl = document.getElementById('rec-cities-dl');
-            dl.innerHTML = ""; rdl.innerHTML = "";
-            cities.forEach(c => {
-                dl.innerHTML += `<option value="${c.toUpperCase()}">`;
-                rdl.innerHTML += `<option value="${c.toUpperCase()}">`;
+        // Tab Switching Handler
+        function switchTab(tabName) {
+            const panels = ['patient', 'reception', 'hospital'];
+            panels.forEach(p => {
+                const el = document.getElementById(`panel-${p}`);
+                const btn = document.getElementById(`tab-${p}-btn`);
+                if (p === tabName) {
+                    el.classList.remove('hidden');
+                    btn.classList.add('active');
+                    btn.classList.remove('bg-blue-900/40', 'text-blue-100');
+                } else {
+                    el.classList.add('hidden');
+                    btn.classList.remove('active');
+                    btn.classList.add('bg-blue-900/40', 'text-blue-100');
+                }
             });
+            showPopup(`Switched to ${tabName.toUpperCase()} Panel`);
+        }
+
+        async function loadGlobalCities() {
+            try {
+                const res = await apiFetch('/meta/cities');
+                const cities = await res.json();
+                const dl = document.getElementById('cities-dl');
+                const rdl = document.getElementById('rec-cities-dl');
+                dl.innerHTML = ""; rdl.innerHTML = "";
+                cities.forEach(c => {
+                    dl.innerHTML += `<option value="${c}">`;
+                    rdl.innerHTML += `<option value="${c}">`;
+                });
+            } catch(e) {
+                console.error("Error loading cities:", e);
+            }
         }
 
         async function onCityChange(city) {
             if(!city) return;
-            const res = await fetch(`${API_URL}/meta/hospitals?city=${city}`);
+            document.getElementById('doc-info-card').classList.add('hidden');
+            const res = await apiFetch(`/meta/hospitals?city=${encodeURIComponent(city.trim())}`);
             const hospitals = await res.json();
             const select = document.getElementById('sb_hospital');
             select.innerHTML = '<option value="">-- Choose Hospital --</option>';
@@ -457,16 +1077,104 @@
         async function onHospitalChange(hospName) {
             const city = document.getElementById('sb_city').value;
             if(!city || !hospName) return;
-            const res = await fetch(`${API_URL}/meta/doctors?city=${city}&hospital_name=${hospName}`);
-            const doctors = await res.json();
+            document.getElementById('doc-info-card').classList.add('hidden');
+            const res = await apiFetch(`/meta/doctors?city=${encodeURIComponent(city.trim())}&hospital_name=${encodeURIComponent(hospName.trim())}`);
+            localDoctorsCache = await res.json();
             const select = document.getElementById('sb_doctor');
             select.innerHTML = '<option value="">-- Choose Doctor --</option>';
-            doctors.forEach(d => { select.innerHTML += `<option value="${d.name}">${d.name} (${d.speciality})</option>`; });
+            localDoctorsCache.forEach(d => { select.innerHTML += `<option value="${d.name}">${d.name} (${d.speciality})</option>`; });
+        }
+
+        function onDoctorSelect(docName) {
+            if(!docName) {
+                document.getElementById('doc-info-card').classList.add('hidden');
+                return;
+            }
+            const doc = localDoctorsCache.find(d => d.name === docName);
+            if(!doc) return;
+            selectedDoctorData = doc;
+
+            document.getElementById('card_doc_name').innerText = doc.name;
+            document.getElementById('card_doc_spec').innerText = doc.speciality;
+            document.getElementById('card_doc_fees').innerText = `OPD Fee: ₹${doc.opd_fees || 200}`;
+            
+            const st = document.getElementById('card_doc_status');
+            if(doc.is_available ?? true) {
+                st.innerText = "🟢 Doctor Available Today";
+                st.className = "inline-block px-2.5 py-1 rounded-full text-[11px] font-bold bg-green-100 text-green-800";
+            } else {
+                st.innerText = "🔴 Doctor Not Available Today";
+                st.className = "inline-block px-2.5 py-1 rounded-full text-[11px] font-bold bg-red-100 text-red-800";
+            }
+
+            const city = document.getElementById('sb_city').value;
+            const hospName = document.getElementById('sb_hospital').value;
+            
+            apiFetch(`/meta/hospitals?city=${encodeURIComponent(city.trim())}`)
+                .then(r => r.json())
+                .then(hosps => {
+                    const h = hosps.find(x => x.name.toLowerCase() === hospName.toLowerCase());
+                    const locStr = h ? (h.location || "Main Branch") : "Main Branch";
+                    const mobStr = h ? (h.mobile || "N/A") : "N/A";
+                    const mapUrl = (h && h.map_url) ? h.map_url : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(locStr + ' ' + hospName + ' ' + city)}`;
+
+                    document.getElementById('card_hosp_loc').innerText = locStr;
+                    document.getElementById('card_hosp_mob').innerText = mobStr;
+                    document.getElementById('card_hosp_map_btn').href = mapUrl;
+                });
+
+            const schedEl = document.getElementById('card_opd_schedule');
+            schedEl.innerHTML = "";
+            if(doc.opd_timing) {
+                schedEl.innerHTML = `
+                    <div>Mon: ${doc.opd_timing.monday||'N/A'}</div>
+                    <div>Tue: ${doc.opd_timing.tuesday||'N/A'}</div>
+                    <div>Wed: ${doc.opd_timing.wednesday||'N/A'}</div>
+                    <div>Thu: ${doc.opd_timing.thursday||'N/A'}</div>
+                    <div>Fri: ${doc.opd_timing.friday||'N/A'}</div>
+                    <div>Sat: ${doc.opd_timing.saturday||'N/A'}</div>
+                    <div>Sun: ${doc.opd_timing.sunday||'Closed'}</div>
+                `;
+            }
+
+            document.getElementById('doc-info-card').classList.remove('hidden');
+            showPopup(`Doctor profile loaded for ${doc.name}`);
+        }
+
+        function autoFillMapUrl() {
+            const city = document.getElementById('h_city').value.trim();
+            const name = document.getElementById('h_name').value.trim();
+            const loc = document.getElementById('h_location').value.trim();
+            if (city || name || loc) {
+                document.getElementById('h_map_url').value = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${name} ${loc} ${city}`.trim())}`;
+            }
+        }
+
+        function openMapPicker() {
+            const url = document.getElementById('h_map_url').value || 'https://www.google.com/maps';
+            window.open(url, '_blank');
+            showPopup("Opened Google Maps to select or verify hospital location");
+        }
+
+        function detectGPSLocation() {
+            if (navigator.geolocation) {
+                navigator.geolocation.getCurrentPosition((pos) => {
+                    const lat = pos.coords.latitude;
+                    const lng = pos.coords.longitude;
+                    const gpsUrl = `https://www.google.com/maps?q=${lat},${lng}`;
+                    document.getElementById('h_map_url').value = gpsUrl;
+                    showPopup(`📍 Live GPS Detected: ${lat.toFixed(4)}, ${lng.toFixed(4)}!`);
+                }, () => {
+                    showPopup("Geolocation permission denied or unavailable.", true);
+                });
+            } else {
+                showPopup("Browser does not support Geolocation.", true);
+            }
         }
 
         async function onReceptionCityChange(city) {
             if(!city) return;
-            const res = await fetch(`${API_URL}/meta/hospitals?city=${city}`);
+            const res = await apiFetch(`/meta/hospitals?city=${encodeURIComponent(city.trim())}`);
             const hospitals = await res.json();
             const select = document.getElementById('rec_hospital');
             select.innerHTML = '<option value="">-- Choose Hospital --</option>';
@@ -476,7 +1184,7 @@
         async function onReceptionHospitalChange(hospName) {
             const city = document.getElementById('rec_city').value;
             if(!city || !hospName) return;
-            const res = await fetch(`${API_URL}/meta/doctors?city=${city}&hospital_name=${hospName}`);
+            const res = await apiFetch(`/meta/doctors?city=${encodeURIComponent(city.trim())}&hospital_name=${encodeURIComponent(hospName.trim())}`);
             const doctors = await res.json();
             const select = document.getElementById('rec_doctor');
             select.innerHTML = '<option value="">-- Choose Doctor --</option>';
@@ -487,21 +1195,29 @@
             const payload = {
                 city: document.getElementById('h_city').value,
                 name: document.getElementById('h_name').value,
+                location: document.getElementById('h_location').value,
+                map_url: document.getElementById('h_map_url').value,
                 mobile: document.getElementById('h_mobile').value,
                 password: document.getElementById('h_password').value
             };
-            const res = await fetch(`${API_URL}/hospital/register`, {
+
+            if(!payload.city || !payload.name || !payload.mobile || !payload.password) {
+                return showPopup("City, Hospital Name, Mobile and Password are required!", true);
+            }
+
+            const res = await apiFetch('/hospital/register', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify(payload)
             });
+            const data = await res.json();
             if(res.ok) {
-                alert("Hospital Registered Successfully!");
+                showPopup("Hospital Unit Registered Successfully! 🎉");
                 document.getElementById('doc_h_city').value = payload.city;
                 document.getElementById('doc_h_name').value = payload.name;
+                loadGlobalCities();
             } else { 
-                const errData = await res.json();
-                alert(errData.detail || "Failed to register."); 
+                showPopup(data.detail || "Failed to register hospital.", true); 
             }
         }
 
@@ -513,6 +1229,7 @@
                 name: document.getElementById('doc_name').value,
                 speciality: document.getElementById('doc_spec').value,
                 avg_time_per_patient: parseInt(document.getElementById('doc_time').value || 5),
+                opd_fees: parseInt(document.getElementById('doc_fees').value || 200),
                 opd_timing: {
                     monday: document.getElementById('opd_mon').value, tuesday: document.getElementById('opd_tue').value,
                     wednesday: document.getElementById('opd_wed').value, thursday: document.getElementById('opd_thu').value,
@@ -521,36 +1238,40 @@
                 }
             };
 
-            let url = `${API_URL}/doctor/add`;
+            if(!payload.city || !payload.hospital_name || !payload.name) {
+                return showPopup("City, Hospital Name, and Doctor Name are required!", true);
+            }
+
+            let endpoint = '/doctor/add';
             let method = 'POST';
 
             if(docId) {
-                url = `${API_URL}/doctor/update/${docId}`;
+                endpoint = `/doctor/update/${docId}`;
                 method = 'PUT';
             }
 
-            const res = await fetch(url, {
+            const res = await apiFetch(endpoint, {
                 method: method,
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify(payload)
             });
+            const data = await res.json();
 
             if(res.ok) {
-                alert(docId ? "Doctor Profile updated!" : "New Doctor profile added!");
+                showPopup(docId ? "Doctor Profile updated successfully! 🩺" : "Doctor profile created successfully! 🩺");
                 resetDoctorForm();
                 loadDoctorsListForSetup();
             } else { 
-                const errData = await res.json();
-                alert(errData.detail || "Operation failed."); 
+                showPopup(data.detail || "Operation failed.", true); 
             }
         }
 
         async function loadDoctorsListForSetup() {
             const city = document.getElementById('doc_h_city').value;
             const hosp = document.getElementById('doc_h_name').value;
-            if(!city || !hosp) return alert("Please fill Target City and Target Hospital Name to view list!");
+            if(!city || !hosp) return showPopup("Please enter Target City and Target Hospital Name first!", true);
 
-            const res = await fetch(`${API_URL}/meta/doctors?city=${city}&hospital_name=${hosp}`);
+            const res = await apiFetch(`/meta/doctors?city=${encodeURIComponent(city.trim())}&hospital_name=${encodeURIComponent(hosp.trim())}`);
             localDoctorsCache = await res.json();
             
             const container = document.getElementById('setup-doctors-list-box');
@@ -558,213 +1279,976 @@
             tbody.innerHTML = "";
 
             if(localDoctorsCache.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="4" class="p-3 text-center text-gray-500">No doctors registered yet.</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="6" class="p-3 text-center text-gray-500">No doctors registered yet for this hospital.</td></tr>`;
             } else {
                 localDoctorsCache.forEach(d => {
+                    const statusText = (d.is_available ?? true) ? '<span class="text-green-700 font-bold">🟢 Available</span>' : '<span class="text-red-600 font-bold">🔴 Not Available</span>';
                     tbody.innerHTML += `
                         <tr class="hover:bg-gray-50">
                             <td class="p-3 font-bold text-gray-900">${d.name}</td>
                             <td class="p-3 text-gray-600">${d.speciality}</td>
                             <td class="p-3 text-blue-600 font-mono">${d.avg_time_per_patient} mins</td>
+                            <td class="p-3 font-mono font-bold text-gray-900">₹${d.opd_fees || 200}</td>
+                            <td class="p-3">${statusText}</td>
                             <td class="p-3 text-right space-x-2">
-                                <button onclick="triggerEditDoctor('${d.id}')" class="border border-blue-600 text-blue-600 hover:bg-blue-600 hover:text-white px-2 py-1 rounded text-[11px] font-bold transition">Edit ✏️</button>
-                                <button onclick="triggerDeleteDoctor('${d.id}')" class="border border-red-600 text-red-600 hover:bg-red-600 hover:text-white px-2 py-1 rounded text-[11px] font-bold transition">Delete 🗑️</button>
+                                <button onclick="triggerEditDoctor('${d.id}')" class="border border-blue-600 text-blue-600 hover:bg-blue-50 px-2 py-1 rounded text-[11px] font-bold cursor-pointer">Edit</button>
+                                <button onclick="triggerDeleteDoctor('${d.id}')" class="border border-red-600 text-red-600 hover:bg-red-50 px-2 py-1 rounded text-[11px] font-bold cursor-pointer">Delete</button>
                             </td>
                         </tr>
                     `;
                 });
             }
             container.classList.remove('hidden');
+            showPopup(`Loaded ${localDoctorsCache.length} doctors`);
         }
 
         function triggerEditDoctor(id) {
-            const doc = localDoctorsCache.find(d => d.id === id);
-            if(!doc) return;
-
-            document.getElementById('edit_doctor_id').value = doc.id;
-            document.getElementById('doc_name').value = doc.name;
-            document.getElementById('doc_spec').value = doc.speciality;
-            document.getElementById('doc_time').value = doc.avg_time_per_patient;
+            const d = localDoctorsCache.find(x => x.id === id);
+            if(!d) return;
+            document.getElementById('edit_doctor_id').value = d.id;
+            document.getElementById('doc_name').value = d.name;
+            document.getElementById('doc_spec').value = d.speciality;
+            document.getElementById('doc_time').value = d.avg_time_per_patient;
+            document.getElementById('doc_fees').value = d.opd_fees || 200;
             
-            if(doc.opd_timing) {
-                document.getElementById('opd_mon').value = doc.opd_timing.monday || "";
-                document.getElementById('opd_tue').value = doc.opd_timing.tuesday || "";
-                document.getElementById('opd_wed').value = doc.opd_timing.wednesday || "";
-                document.getElementById('opd_thu').value = doc.opd_timing.thursday || "";
-                document.getElementById('opd_fri').value = doc.opd_timing.friday || "";
-                document.getElementById('opd_sat').value = doc.opd_timing.saturday || "";
-                document.getElementById('opd_sun').value = doc.opd_timing.sunday || "";
+            if(d.opd_timing) {
+                document.getElementById('opd_mon').value = d.opd_timing.monday || '9AM - 1PM';
+                document.getElementById('opd_tue').value = d.opd_timing.tuesday || '9AM - 1PM';
+                document.getElementById('opd_wed').value = d.opd_timing.wednesday || '9AM - 1PM';
+                document.getElementById('opd_thu').value = d.opd_timing.thursday || '9AM - 1PM';
+                document.getElementById('opd_fri').value = d.opd_timing.friday || '9AM - 1PM';
+                document.getElementById('opd_sat').value = d.opd_timing.saturday || '9AM - 11AM';
+                document.getElementById('opd_sun').value = d.opd_timing.sunday || 'Closed';
             }
 
-            document.getElementById('add-doc-submit-btn').innerText = "Update & Overwrite Profile";
+            document.getElementById('add-doc-submit-btn').innerText = "Update Doctor Profile";
             document.getElementById('cancel-doc-edit-btn').classList.remove('hidden');
+            showPopup(`Editing Doctor ${d.name}`);
         }
 
         async function triggerDeleteDoctor(id) {
-            if(!confirm("Are you sure you want to delete this doctor?")) return;
-            const res = await fetch(`${API_URL}/doctor/delete/${id}`, { method: 'DELETE' });
-            if(res.ok) { alert("Doctor profile wiped!"); loadDoctorsListForSetup(); }
+            if(!confirm("Are you sure you want to remove this doctor profile?")) return;
+            const res = await apiFetch(`/doctor/delete/${id}`, { method: 'DELETE' });
+            if(res.ok) {
+                showPopup("Doctor Profile removed successfully! 🗑️");
+                loadDoctorsListForSetup();
+            } else {
+                showPopup("Failed to delete doctor profile.", true);
+            }
         }
 
         function resetDoctorForm() {
             document.getElementById('edit_doctor_id').value = "";
             document.getElementById('doc_name').value = "";
             document.getElementById('doc_spec').value = "";
-            document.getElementById('doc_time').value = 5;
+            document.getElementById('doc_time').value = "5";
+            document.getElementById('doc_fees').value = "200";
             document.getElementById('add-doc-submit-btn').innerText = "Save Doctor Profile";
             document.getElementById('cancel-doc-edit-btn').classList.add('hidden');
         }
 
         async function bookAppointment() {
+            const city = document.getElementById('sb_city').value;
+            const hosp = document.getElementById('sb_hospital').value;
+            const doc = document.getElementById('sb_doctor').value;
+            const name = document.getElementById('p_name').value;
+            const age = document.getElementById('p_age').value;
+            const gender = document.getElementById('p_gender').value;
+            const mobile = document.getElementById('p_mobile').value;
+            const address = document.getElementById('p_address') ? document.getElementById('p_address').value : '';
+
+            if(!city || !hosp || !doc || !name || !mobile) {
+                return showPopup("Please select City, Hospital, Doctor & enter Patient Name & Mobile Number!", true);
+            }
+
             const payload = {
-                city: document.getElementById('sb_city').value,
-                hospital_name: document.getElementById('sb_hospital').value,
-                doctor_name: document.getElementById('sb_doctor').value,
-                patient_name: document.getElementById('p_name').value,
-                age: parseInt(document.getElementById('p_age').value),
-                gender: document.getElementById('p_gender').value,
-                mobile: document.getElementById('p_mobile').value
+                city, hospital_name: hosp, doctor_name: doc,
+                patient_name: name, age: parseInt(age||0), gender, mobile, address: address || "N/A", status: "Unpaid"
             };
-            const res = await fetch(`${API_URL}/appointment/book`, {
+
+            const res = await apiFetch('/appointment/book', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify(payload)
             });
             const data = await res.json();
+
             if(res.ok) {
-                alert("Token Registered successfully!");
+                currentTicketData = data;
+                document.getElementById('t_hosp_name').innerText = data.hospital_name || hosp;
+                document.getElementById('t_hosp_loc').innerText = `📍 Location: ${data.hospital_location || 'Main Branch'}`;
+                document.getElementById('t_hosp_mob').innerText = `📞 Hospital Mob: ${data.hospital_mobile || 'N/A'}`;
+                
+                const mapUrl = data.map_url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent((data.hospital_location || data.hospital_name) + ' ' + data.hospital_name + ' ' + city)}`;
+                document.getElementById('t_hosp_map_btn').href = mapUrl;
+
+                document.getElementById('t_pat_name').innerText = data.patient_name || name;
+                const pAgeVal = data.age || age || 'N/A';
+                const pGenVal = data.gender || gender || 'N/A';
+                document.getElementById('t_pat_age_gender').innerText = `Age: ${pAgeVal} | Gender: ${pGenVal}`;
+                document.getElementById('t_pat_mob').innerText = `📱 Mob: ${data.mobile || mobile}`;
+                if(document.getElementById('t_pat_address')) {
+                    document.getElementById('t_pat_address').innerText = `🏠 Address: ${data.address || address || 'N/A'}`;
+                }
+
+                document.getElementById('t_doc_name').innerText = data.doctor_name || doc;
+                document.getElementById('t_doc_spec').innerText = data.doctor_spec || 'Specialist';
+                
+                const slipDocBadge = document.getElementById('t_doc_avail_badge');
+                if (slipDocBadge) {
+                    if (data.doctor_available === false) {
+                        slipDocBadge.innerText = "🔴 Doctor Not Available Today";
+                        slipDocBadge.className = "block text-[10px] font-bold text-red-600 mt-0.5";
+                    } else {
+                        slipDocBadge.innerText = "🟢 Available Today";
+                        slipDocBadge.className = "block text-[10px] font-bold text-green-700 mt-0.5";
+                    }
+                }
+
+                document.getElementById('t_opd_fee').innerText = `₹${data.opd_fees || 200}`;
+                document.getElementById('t_num').innerText = `#${data.token_no}`;
+                document.getElementById('t_live').innerText = `#${data.live_ongoing}`;
+                
+                const isEm = data.is_emergency || data.wait_time_mins === "Doctor in Emergency" || data.wait_time_mins === "EMERGENCY";
+                const waitEl = document.getElementById('t_wait');
+                if (isEm) {
+                    waitEl.innerText = "🚨 Abhi Doctor Emergency Mein Hain (Queue Paused ⏸️)";
+                    waitEl.className = "text-xs font-black text-red-600 uppercase mt-1 block animate-pulse";
+                } else if (data.doctor_available === false) {
+                    waitEl.innerText = "🔴 Doctor Not Available Today";
+                    waitEl.className = "text-xs font-black text-rose-600 uppercase mt-1 block";
+                } else {
+                    waitEl.innerText = `${data.wait_time_mins} Mins`;
+                    waitEl.className = "text-xs font-black text-blue-600 uppercase mt-1 block";
+                }
+
                 document.getElementById('live-ticket-box').classList.remove('hidden');
-                document.getElementById('t_hosp_name').innerText = data.hospital_name;
-                document.getElementById('t_hosp_mob').innerText = "Mob: " + data.hospital_mobile;
-                document.getElementById('t_pat_name').innerText = data.patient_name;
-                document.getElementById('t_doc_name').innerText = data.doctor_name;
-                document.getElementById('t_num').innerText = "#" + data.token_no;
-                document.getElementById('t_live').innerText = "#" + data.live_ongoing;
-                document.getElementById('t_wait').innerText = data.wait_time_mins + (data.wait_time_mins === "EMERGENCY" ? "" : " Mins");
+                
+                showPopup(`🎟️ SUCCESS! Token #${data.token_no} generated for ${data.patient_name || name} with ${data.doctor_name || doc}!`);
+                openTokenSlipModal(data);
             } else {
-                alert(data.detail || "Booking failed.");
+                showPopup(data.detail || "Failed to book token.", true);
+            }
+        }
+
+        async function cancelCurrentTicket() {
+            if(!currentTicketData) return;
+            if(!confirm(`Are you sure you want to cancel Token #${currentTicketData.token_no}?`)) return;
+
+            const city = document.getElementById('sb_city').value;
+            const payload = {
+                id: currentTicketData.apt_id,
+                token_no: currentTicketData.token_no,
+                mobile: currentTicketData.mobile,
+                city: city,
+                hospital_name: currentTicketData.hospital_name,
+                doctor_name: currentTicketData.doctor_name
+            };
+
+            const res = await apiFetch('/appointment/cancel', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+
+            if(res.ok) {
+                showPopup(`❌ Token #${currentTicketData.token_no} has been cancelled successfully!`);
+                document.getElementById('live-ticket-box').classList.add('hidden');
+                currentTicketData = null;
+            } else {
+                showPopup(data.detail || "Failed to cancel token.", true);
             }
         }
 
         async function trackPatientBooking() {
             const mob = document.getElementById('track_mobile').value;
-            if(!mob) return alert("Enter registered mobile!");
-            const res = await fetch(`${API_URL}/patient/track/${mob}`);
+            if(!mob) return showPopup("Please enter mobile number to track!", true);
+
+            const res = await apiFetch(`/patient/track/${encodeURIComponent(mob.trim())}`);
             const data = await res.json();
+
             if(res.ok) {
+                trackedTicketData = data;
+
+                // Hospital Info
+                document.getElementById('tr_hosp').innerText = data.hospital_name || 'Hospital';
+                document.getElementById('tr_hosp_loc').innerText = `📍 Location: ${data.hospital_location || 'Main Branch'}`;
+                document.getElementById('tr_hosp_mob').innerText = `📞 Hospital Mob: ${data.hospital_mobile || 'N/A'}`;
+
+                // Doctor Info
+                const docName = (data.doctor_name && data.doctor_name !== 'undefined') ? data.doctor_name : 'General Doctor';
+                const docSpec = (data.doctor_spec && data.doctor_spec !== 'undefined') ? data.doctor_spec : 'Specialist';
+                document.getElementById('tr_doc').innerText = `${docName} (${docSpec})`;
+
+                // Doctor Availability & Emergency Check
+                const availEl = document.getElementById('tr_avail');
+                const isEmCheck = data.is_emergency || data.wait_time_mins === "Doctor in Emergency" || data.wait_time_mins === "EMERGENCY";
+                if (isEmCheck) {
+                    availEl.innerText = "🚨 Doctor in Emergency (Queue Paused ⏸️)";
+                    availEl.className = "text-[11px] font-extrabold text-red-600 animate-pulse block mt-0.5";
+                } else if (data.doctor_available === false) {
+                    availEl.innerText = "🔴 Doctor Not Available Today (Abhi Doctor Available Nahi Hain)";
+                    availEl.className = "text-[11px] font-bold text-red-600 block mt-0.5";
+                } else {
+                    availEl.innerText = "🟢 Doctor Available Today";
+                    availEl.className = "text-[11px] font-bold text-green-700 block mt-0.5";
+                }
+                
+                const mapUrl = data.map_url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent((data.hospital_location || data.hospital_name) + ' ' + data.hospital_name)}`;
+                document.getElementById('tr_hosp_map_btn').href = mapUrl;
+
+                // Patient Info
+                const patName = (data.patient_name && data.patient_name !== 'undefined') ? data.patient_name : 'N/A';
+                document.getElementById('tr_pat_name').innerText = patName;
+                const trAge = (data.age && data.age !== 'undefined') ? data.age : 'N/A';
+                const trGender = (data.gender && data.gender !== 'undefined') ? data.gender : 'N/A';
+                document.getElementById('tr_pat_age_gender').innerText = `Age: ${trAge} | Gender: ${trGender}`;
+                const trAddress = (data.address && data.address !== 'undefined') ? data.address : 'N/A';
+                if(document.getElementById('tr_pat_address')) {
+                    document.getElementById('tr_pat_address').innerText = `🏠 Address: ${trAddress}`;
+                }
+                document.getElementById('tr_pat_mob').innerText = data.mobile || mob.trim();
+
+                // Token Metrics
+                document.getElementById('tr_token').innerText = `#${data.token_no}`;
+                document.getElementById('tr_live').innerText = `#${data.live_ongoing}`;
+                
+                const isEm = data.is_emergency || data.wait_time_mins === "Doctor in Emergency" || data.wait_time_mins === "EMERGENCY";
+                const trWaitEl = document.getElementById('tr_wait');
+                if (isEm) {
+                    trWaitEl.innerText = "🚨 Abhi Doctor Emergency Mein Hain (Queue Paused ⏸️)";
+                    trWaitEl.className = "font-black text-red-600 font-mono text-xs animate-pulse";
+                } else if (data.doctor_available === false) {
+                    trWaitEl.innerText = "🔴 Doctor Not Available Today";
+                    trWaitEl.className = "font-black text-rose-600 font-mono text-xs";
+                } else {
+                    trWaitEl.innerText = `${data.wait_time_mins} Mins`;
+                    trWaitEl.className = "font-black text-blue-600 font-mono";
+                }
+
+                document.getElementById('tr_status').innerText = data.current_status;
+                document.getElementById('tr_status').className = data.current_status === "Paid" ? "inline-block text-[11px] font-bold font-mono text-emerald-600" : (data.current_status === "Cancelled" ? "inline-block text-[11px] font-bold font-mono text-red-600" : "inline-block text-[11px] font-bold font-mono text-amber-600");
+
+                if(data.current_status === "Cancelled") {
+                    document.getElementById('tr_cancel_btn').classList.add('hidden');
+                } else {
+                    document.getElementById('tr_cancel_btn').classList.remove('hidden');
+                }
+
                 document.getElementById('tracker-result-card').classList.remove('hidden');
-                document.getElementById('tr_hosp').innerText = data.hospital_name;
-                document.getElementById('tr_token').innerText = "#" + data.token_no;
-                document.getElementById('tr_live').innerText = "#" + data.live_ongoing;
-                document.getElementById('tr_wait').innerText = data.wait_time_mins + (data.wait_time_mins === "EMERGENCY" ? "" : " Mins");
-                
-                const st = document.getElementById('tr_status');
-                st.innerText = data.current_status.toUpperCase();
-                st.className = data.current_status === 'Paid' ? "bg-green-100 text-green-800 px-3 py-1 rounded-full text-xs font-bold font-mono" : "bg-yellow-100 text-yellow-800 px-3 py-1 rounded-full text-xs font-bold font-mono";
-            } else { alert("Record not found!"); }
+                showPopup(`🔍 Live Status: Token #${data.token_no} for ${patName}`);
+            } else {
+                document.getElementById('tracker-result-card').classList.add('hidden');
+                showPopup(data.detail || "No active booking found.", true);
+            }
         }
 
-        async function addCounterPatient(initialStatus) {
-            const payload = {
-                city: document.getElementById('rec_city').value,
-                hospital_name: document.getElementById('rec_hospital').value,
-                doctor_name: document.getElementById('rec_doctor').value,
-                patient_name: document.getElementById('rec_p_name').value,
-                age: parseInt(document.getElementById('rec_p_age').value),
-                gender: document.getElementById('rec_p_gender').value,
-                mobile: document.getElementById('rec_p_mobile').value,
-                status: initialStatus
-            };
-            const res = await fetch(`${API_URL}/appointment/book`, {
+        async function cancelTrackedToken() {
+            if(!trackedTicketData) return;
+            if(!confirm(`Are you sure you want to cancel Token #${trackedTicketData.token_no}?`)) return;
+
+            const res = await apiFetch('/appointment/cancel', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify(payload)
+                body: JSON.stringify({
+                    id: trackedTicketData.apt_id,
+                    token_no: trackedTicketData.token_no,
+                    mobile: trackedTicketData.mobile,
+                    hospital_name: trackedTicketData.hospital_name,
+                    doctor_name: trackedTicketData.doctor_name
+                })
             });
             const data = await res.json();
+
             if(res.ok) {
-                alert(`Walk-in Token #${data.token_no} Generated!`);
-                loadReceptionPanel();
-            } else { alert(data.detail || "Failed to append counter entry."); }
+                showPopup(`❌ Token #${trackedTicketData.token_no} has been cancelled!`);
+                trackPatientBooking(); // Refresh status
+            } else {
+                showPopup(data.detail || "Failed to cancel token.", true);
+            }
         }
 
-        function downloadReportPDF() {
+        async function loadReceptionPanel(isSilent = false) {
             const city = document.getElementById('rec_city').value;
-            const hospital = document.getElementById('rec_hospital').value;
-            const doctor = document.getElementById('rec_doctor').value;
-            const month = document.getElementById('report_month').value;
-            if(!city || !hospital || !doctor || !month) return alert("Unlock control deck first!");
-            window.open(`${API_URL}/reception/download-pdf?city=${encodeURIComponent(city)}&hospital_name=${encodeURIComponent(hospital)}&doctor_name=${encodeURIComponent(doctor)}&month=${month}`, '_blank');
-        }
+            const hosp = document.getElementById('rec_hospital').value;
+            const doc = document.getElementById('rec_doctor').value;
+            const pass = document.getElementById('rec_pass').value;
 
-        async function loadReceptionPanel() {
-            const payload = {
-                city: document.getElementById('rec_city').value,
-                hospital_name: document.getElementById('rec_hospital').value,
-                password: document.getElementById('rec_pass').value,
-                doctor_name: document.getElementById('rec_doctor').value
-            };
-            const res = await fetch(`${API_URL}/reception/load`, {
+            if(!city || !hosp || !pass) {
+                return showPopup("Please select City, Hospital, and enter Dashboard Password Key!", true);
+            }
+
+            const payload = { city, hospital_name: hosp, doctor_name: doc, password: pass };
+            const res = await apiFetch('/reception/load', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify(payload)
             });
             const data = await res.json();
-            if(res.ok) {
-                document.getElementById('reception-live-panel').classList.remove('hidden');
-                document.getElementById('rec-live-number-badge').innerText = "#" + data.live_ongoing;
-                
-                const emb = document.getElementById('emergency-banner');
-                if(data.is_emergency) emb.classList.remove('hidden'); else emb.classList.add('hidden');
 
+            if(res.ok) {
+                document.getElementById('rec-live-number-badge').innerText = `#${data.live_ongoing}`;
+                document.getElementById('rec-doc-fees-badge').innerText = `OPD Fee: ₹${data.doctor_fees || 200}`;
+                
+                const docStatusBadge = document.getElementById('rec-doc-status-badge');
+                if (docStatusBadge) {
+                    if (data.doctor_available !== false) {
+                        docStatusBadge.innerText = "Doctor: 🟢 Available";
+                        docStatusBadge.className = "text-xs font-extrabold text-green-700 mt-1 bg-green-50 px-2.5 py-1 rounded-full border border-green-200";
+                    } else {
+                        docStatusBadge.innerText = "Doctor: 🔴 Not Available";
+                        docStatusBadge.className = "text-xs font-extrabold text-rose-700 mt-1 bg-rose-50 px-2.5 py-1 rounded-full border border-rose-200";
+                    }
+                }
+
+                const emBanner = document.getElementById('emergency-banner');
+                if(data.is_emergency) {
+                    emBanner.classList.remove('hidden');
+                } else {
+                    emBanner.classList.add('hidden');
+                }
+
+                // Render Tokens Queue Table
                 const tbody = document.getElementById('reception-token-rows');
                 tbody.innerHTML = "";
-                data.tokens.forEach(t => {
-                    let statusColor = t.status === 'Paid' ? "text-green-800 bg-green-100" : "text-yellow-800 bg-yellow-100";
-                    tbody.innerHTML += `
-                        <tr class="hover:bg-gray-50 transition border-b border-gray-200">
-                            <td class="p-4 font-black text-gray-900">#${t.token_no}</td>
-                            <td class="p-4">
-                                <div class="font-bold text-gray-900">${t.patient_name}</div>
-                                <div class="text-xs text-gray-500">Age: ${t.age} | ${t.gender}</div>
-                            </td>
-                            <td class="p-4 text-xs font-mono">${t.mobile}</td>
-                            <td class="p-4"><span class="px-3 py-1 rounded-full text-xs font-bold ${statusColor}">${t.status}</span></td>
-                            <td class="p-4 text-right">
-                                ${t.status === 'Paid' ? '<span class="text-xs text-green-600 font-bold">✓ Ready</span>' : `<button onclick="markTokenAsPaid(${t.token_no})" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-3 py-1.5 rounded transition">Mark Paid</button>`}
-                            </td>
-                        </tr>
-                    `;
+                if(data.tokens.length === 0) {
+                    tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-gray-500 font-medium">No appointments booked for today yet.</td></tr>`;
+                } else {
+                    data.tokens.forEach(t => {
+                        const isCurrent = t.token_no === data.live_ongoing;
+                        const rowBg = isCurrent ? "bg-amber-50/80 font-bold" : (t.status === "Cancelled" ? "bg-red-50/50 opacity-60" : "hover:bg-gray-50");
+                        
+                        let statusBadge = `<span class="bg-amber-100 text-amber-800 px-2.5 py-1 rounded text-xs font-bold">Unpaid</span>`;
+                        if(t.status === "Paid") statusBadge = `<span class="bg-emerald-100 text-emerald-800 px-2.5 py-1 rounded text-xs font-bold">Paid</span>`;
+                        if(t.status === "Cancelled") statusBadge = `<span class="bg-red-100 text-red-800 px-2.5 py-1 rounded text-xs font-bold">Cancelled ❌</span>`;
+
+                        tbody.innerHTML += `
+                            <tr class="${rowBg}">
+                                <td class="p-4 font-mono font-black text-base">#${t.token_no} ${isCurrent ? '👈 [Calling]' : ''}</td>
+                                <td class="p-4">
+                                    <div class="font-bold text-gray-900 text-sm">${t.patient_name}</div>
+                                    <div class="text-xs text-gray-500">${t.age} yrs • ${t.gender}${t.address && t.address !== 'N/A' ? ' • 🏠 ' + t.address : ''}</div>
+                                </td>
+                                <td class="p-4 font-mono text-xs font-bold text-gray-700">${t.mobile}</td>
+                                <td class="p-4">${statusBadge}</td>
+                                <td class="p-4 text-right space-x-2">
+                                    <button onclick="downloadTokenSlipPDF(${JSON.stringify(t).replace(/"/g, '&quot;')})" class="bg-blue-600 hover:bg-blue-700 text-white px-2.5 py-1.5 rounded text-xs font-extrabold cursor-pointer">Slip 📄</button>
+                                    ${t.status === "Unpaid" ? `<button onclick="receptionMarkPaid('${t.token_no}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 rounded text-xs font-extrabold cursor-pointer">Mark Paid</button>` : ''}
+                                    ${t.status !== "Cancelled" ? `<button onclick="receptionCancelToken('${t.token_no}')" class="bg-red-600 hover:bg-red-700 text-white px-2.5 py-1.5 rounded text-xs font-extrabold cursor-pointer">Cancel Token ❌</button>` : ''}
+                                </td>
+                            </tr>
+                        `;
+                    });
+                }
+
+                document.getElementById('reception-live-panel').classList.remove('hidden');
+                if(!isSilent) {
+                    showPopup(`🔓 Reception Deck Unlocked! Loaded ${data.tokens.length} tokens for today.`);
+                }
+            } else {
+                showPopup(data.detail || "Authentication failed.", true);
+            }
+        }
+
+        async function triggerReceptionAction(action, targetToken = null) {
+            const city = document.getElementById('rec_city').value.trim();
+            const hosp = document.getElementById('rec_hospital').value.trim();
+            const doc = document.getElementById('rec_doctor').value.trim();
+            if (!city || !hosp) return showPopup("Select City and Hospital first.", true);
+            try {
+                const res = await apiFetch('/reception/action', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({action, city, hospital_name: hosp, doctor_name: doc, target_token: targetToken})
                 });
-            } else { alert(data.detail || "Invalid Credentials!"); }
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(data.detail || `Action failed (${res.status})`);
+                showPopup(data.message || "Action completed successfully!");
+                await loadReceptionPanel(true);
+            } catch (err) {
+                console.error("Reception action error:", err);
+                showPopup(err.message || "Reception action failed.", true);
+            }
         }
 
-        async function triggerReceptionAction(action) {
+        function receptionMarkPaid(tokenNo) {
+            triggerReceptionAction('mark_paid', tokenNo);
+        }
+
+        function receptionCancelToken(tokenNo) {
+            if(!confirm(`Are you sure you want to cancel Token #${tokenNo}?`)) return;
+            triggerReceptionAction('cancel_token', tokenNo);
+        }
+
+        async function addCounterPatient(statusType) {
             const city = document.getElementById('rec_city').value;
-            const hospital_name = document.getElementById('rec_hospital').value;
-            const doctor_name = document.getElementById('rec_doctor').value;
-            const res = await fetch(`${API_URL}/reception/action?city=${city}&hospital_name=${hospital_name}&doctor_name=${doctor_name}&action=${action}`, { method: 'POST' });
+            const hosp = document.getElementById('rec_hospital').value;
+            const doc = document.getElementById('rec_doctor').value;
+            const name = document.getElementById('rec_p_name').value;
+            const age = document.getElementById('rec_p_age').value;
+            const gender = document.getElementById('rec_p_gender').value;
+            const mobile = document.getElementById('rec_p_mobile').value;
+
+            if(!city || !hosp || !doc || !name || !mobile) {
+                return showPopup("Please select Doctor & fill Walk-In Patient Name & Mobile Number!", true);
+            }
+
+            const payload = {
+                city, hospital_name: hosp, doctor_name: doc,
+                patient_name: name, age: parseInt(age||0), gender, mobile, status: statusType
+            };
+
+            const res = await apiFetch('/appointment/book', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(payload)
+            });
             const data = await res.json();
-            
+
             if(res.ok) {
-                alert(data.message || "Done!");
-                loadReceptionPanel();
+                showPopup(`✅ Walk-In Token #${data.token_no} booked for ${data.patient_name} (${statusType})!`);
+                document.getElementById('rec_p_name').value = "";
+                document.getElementById('rec_p_age').value = "";
+                document.getElementById('rec_p_mobile').value = "";
+                loadReceptionPanel(true);
             } else {
-                alert(data.detail || "Action failed.");
+                showPopup(data.detail || "Failed to book spot.", true);
             }
         }
 
-        async function markTokenAsPaid(tokenNo) {
-            const city = document.getElementById('rec_city').value;
-            const hospital_name = document.getElementById('rec_hospital').value;
-            const doctor_name = document.getElementById('rec_doctor').value;
-            const res = await fetch(`${API_URL}/reception/action?city=${city}&hospital_name=${hospital_name}&doctor_name=${doctor_name}&action=mark_paid&target_token=${tokenNo}`, { method: 'POST' });
-            if(res.ok) {
-                loadReceptionPanel();
+        let modalCurrentData = null;
+
+        // Modal Control & PDF Handlers
+        function openTokenSlipModal(ticketData = null) {
+            const data = ticketData || currentTicketData || trackedTicketData;
+            if (!data) return showPopup("No active ticket to view PDF slip!", true);
+
+            modalCurrentData = data;
+            document.getElementById('modal_slip_hosp').innerText = data.hospital_name || "SMS Hospital";
+            document.getElementById('modal_slip_city').innerText = `${(data.city || 'Jaipur').toUpperCase()} • MAIN OPD BLOCK`;
+            document.getElementById('modal_slip_apt_id').innerText = `APT ID: ${data.apt_id || 'APT-' + Math.floor(100000 + Math.random() * 900000)}`;
+            document.getElementById('modal_slip_token_no').innerText = `TOKEN #${data.token_no || 1}`;
+            document.getElementById('modal_slip_status').innerText = `🟢 ${data.status || 'Paid & Confirmed'}`;
+            document.getElementById('modal_slip_patient').innerText = data.patient_name || 'N/A';
+            document.getElementById('modal_slip_age_gender').innerText = `${data.age || 'N/A'} Yrs / ${data.gender || 'N/A'}`;
+            document.getElementById('modal_slip_doctor').innerText = data.doctor_name || 'N/A';
+            document.getElementById('modal_slip_dept').innerText = data.speciality || 'General OPD';
+            document.getElementById('modal_slip_mobile').innerText = data.mobile || 'N/A';
+            
+            const nowStr = new Date().toLocaleString([], { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+            document.getElementById('modal_slip_datetime').innerText = data.booking_date ? `${data.booking_date}` : nowStr;
+            document.getElementById('modal_slip_live').innerText = `#${data.current_live || 1}`;
+            document.getElementById('modal_slip_wait').innerText = data.exp_wait || '~10 Mins';
+
+            const modal = document.getElementById('token-slip-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeTokenSlipModal() {
+            const modal = document.getElementById('token-slip-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function downloadClientPdfFromModal() {
+            if (modalCurrentData) {
+                generateClientTokenPdf(modalCurrentData);
             } else {
-                const data = await res.json();
-                alert(data.detail || "Failed to mark token status.");
+                downloadTokenSlipPDF();
             }
         }
+
+        function copyModalTokenDetails() {
+            if (!modalCurrentData) return;
+            const txt = `🏥 ${modalCurrentData.hospital_name} (${modalCurrentData.city})\n🎫 TOKEN #${modalCurrentData.token_no}\n👤 Patient: ${modalCurrentData.patient_name}\n🩺 Doctor: ${modalCurrentData.doctor_name}\n📱 Mobile: ${modalCurrentData.mobile}\n🆔 Booking ID: ${modalCurrentData.apt_id}`;
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(txt).then(() => {
+                    showPopup("📋 Token Details copied to clipboard!");
+                }).catch(() => {
+                    showPopup("Token Details:\n" + txt);
+                });
+            } else {
+                showPopup("Token Details:\n" + txt);
+            }
+        }
+
+        // Helper for Delivering PDF Files with Guaranteed Browser Download + Toast Direct Links
+        function deliverGeneratedPdf(doc, filename, title) {
+            try {
+                const pdfBlob = doc.output('blob');
+                const pdfBlobUrl = URL.createObjectURL(pdfBlob);
+
+                // Tier 1: jsPDF native save
+                try {
+                    doc.save(filename);
+                } catch(e) {
+                    console.warn("doc.save warning:", e);
+                }
+
+                // Tier 2: Hidden anchor click trigger
+                try {
+                    const a = document.createElement('a');
+                    a.href = pdfBlobUrl;
+                    a.download = filename;
+                    a.target = '_blank';
+                    a.style.display = 'none';
+                    document.body.appendChild(a);
+                    a.click();
+                    setTimeout(() => {
+                        if (document.body.contains(a)) document.body.removeChild(a);
+                    }, 1000);
+                } catch(e) {
+                    console.warn("Anchor click warning:", e);
+                }
+
+                // Tier 3: Show Action Toast with Direct Download Link & Print/View Button
+                showPdfDownloadToast(filename, pdfBlobUrl, title);
+            } catch(err) {
+                console.error("deliverGeneratedPdf error:", err);
+                showPopup("Error generating PDF file: " + err.message, true);
+            }
+        }
+
+        // Helper for delivering raw Blob PDF from Server
+        function deliverGeneratedPdfFromBlob(blob, filename, title) {
+            try {
+                const pdfBlobUrl = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = pdfBlobUrl;
+                a.download = filename;
+                a.target = '_blank';
+                a.style.display = 'none';
+                document.body.appendChild(a);
+                a.click();
+                setTimeout(() => {
+                    if (document.body.contains(a)) document.body.removeChild(a);
+                }, 1000);
+
+                showPdfDownloadToast(filename, pdfBlobUrl, title);
+            } catch(err) {
+                console.error("deliverGeneratedPdfFromBlob error:", err);
+            }
+        }
+
+        // Action Toast with Direct Clickable Download Link for blocked iframe environments
+        function showPdfDownloadToast(filename, blobUrl, title) {
+            const container = document.getElementById('toast-container');
+            if (!container) return;
+
+            const toast = document.createElement('div');
+            toast.className = 'toast-msg p-4 rounded-xl shadow-2xl bg-slate-900 text-white border-2 border-blue-500 space-y-2.5 animate-fade-in text-xs z-[99999] pointer-events-auto';
+            toast.innerHTML = `
+                <div class="flex items-center justify-between border-b border-slate-700 pb-2">
+                    <div class="flex items-center gap-2 font-black text-sm text-blue-300">
+                        <span>📄</span>
+                        <span>${title} Ready!</span>
+                    </div>
+                    <button onclick="this.closest('.toast-msg').remove()" class="text-slate-400 hover:text-white font-bold text-sm">✕</button>
+                </div>
+                <p class="text-slate-300 text-[11px] leading-relaxed">Your PDF file has been rendered. Click below to download or print immediately:</p>
+                <div class="flex items-center gap-2 pt-1">
+                    <a href="${blobUrl}" download="${filename}" target="_blank" class="bg-emerald-600 hover:bg-emerald-500 text-white font-black px-3.5 py-2 rounded-lg text-xs flex items-center gap-1.5 shadow transition no-underline">
+                        📥 Save / Download PDF
+                    </a>
+                    <button onclick="window.open('${blobUrl}', '_blank')" class="bg-blue-600 hover:bg-blue-500 text-white font-bold px-3 py-2 rounded-lg text-xs flex items-center gap-1 shadow transition cursor-pointer">
+                        🖨️ View & Print
+                    </button>
+                </div>
+            `;
+            container.appendChild(toast);
+
+            setTimeout(() => {
+                if (toast.parentElement) toast.remove();
+            }, 15000);
+        }
+
+        // Advanced High-Def HTML2Canvas + jsPDF PDF Slip Generator
+        async function generateClientTokenPdf(data) {
+            if (!data) {
+                showPopup("No ticket data available for PDF!", true);
+                return;
+            }
+
+            // 1. Ensure modal fields are pre-populated with active ticket data
+            openTokenSlipModal(data);
+
+            const tokenNo = data.token_no || "1";
+            const patientName = data.patient_name || "Valued_Patient";
+            const cleanPatientName = String(patientName).replace(/\s+/g, '_');
+            const filename = `Token_Slip_${tokenNo}_${cleanPatientName}.pdf`;
+
+            showPopup(`📄 Rendering High-Def PDF Slip for Token #${tokenNo}...`);
+
+            // Wait 150ms to ensure DOM element is rendered and visible for html2canvas
+            await new Promise(r => setTimeout(r, 150));
+
+            let doc = null;
+            const jsPDFClass = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
+
+            // Primary Method: Modern html2canvas DOM Canvas Capture (Pixel Perfect Visual Slip)
+            const printableArea = document.getElementById('modal-slip-printable-area');
+            if (window.html2canvas && jsPDFClass && printableArea) {
+                try {
+                    const canvas = await html2canvas(printableArea, {
+                        scale: 3, // High DPI HD canvas capture
+                        useCORS: true,
+                        backgroundColor: "#f8fafc",
+                        logging: false
+                    });
+
+                    if (canvas && canvas.width > 0 && canvas.height > 0) {
+                        const imgData = canvas.toDataURL('image/png');
+                        doc = new jsPDFClass({
+                            orientation: 'portrait',
+                            unit: 'mm',
+                            format: 'a5'
+                        });
+
+                        const imgWidth = 148; // A5 width in mm
+                        const imgHeight = (canvas.height * imgWidth) / canvas.width;
+                        doc.addImage(imgData, 'PNG', 0, 0, imgWidth, Math.min(imgHeight, 210));
+                    }
+                } catch (err) {
+                    console.warn("html2canvas DOM capture warning, using vector jsPDF fallback:", err);
+                }
+            }
+
+            // Fallback Vector Engine: Native jsPDF Direct Drawing
+            if (!doc) {
+                if (!jsPDFClass) {
+                    showPopup("PDF Engine loading... Retrying in 1s.", true);
+                    setTimeout(() => generateClientTokenPdf(data), 1000);
+                    return;
+                }
+
+                try {
+                    doc = new jsPDFClass({
+                        orientation: 'portrait',
+                        unit: 'mm',
+                        format: 'a5'
+                    });
+
+                    const ageGender = `${data.age || 'N/A'} Yrs / ${data.gender || 'N/A'}`;
+                    const mobile = data.mobile || "N/A";
+                    const address = data.address || "Main OPD Block";
+                    const docName = data.doctor_name || "OPD Specialist";
+                    const hospName = data.hospital_name || "SMS Hospital";
+                    const city = (data.city || "Jaipur").toUpperCase();
+                    const aptId = data.apt_id || `APT-${Math.floor(100000 + Math.random() * 900000)}`;
+                    const status = data.status || "Paid & Confirmed";
+                    const dateStr = data.booking_date || new Date().toISOString().split('T')[0];
+                    const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+                    // Header Navy Banner
+                    doc.setFillColor(30, 58, 138); // #1e3a8a
+                    doc.rect(0, 0, 148, 30, 'F');
+
+                    // Title Header
+                    doc.setTextColor(255, 255, 255);
+                    doc.setFont("helvetica", "bold");
+                    doc.setFontSize(14);
+                    doc.text(String(hospName).toUpperCase(), 74, 12, { align: "center" });
+
+                    doc.setFont("helvetica", "bold");
+                    doc.setFontSize(8);
+                    doc.setTextColor(191, 219, 254);
+                    doc.text(`OFFICIAL OPD APPOINTMENT TOKEN SLIP • ${city}`, 74, 18, { align: "center" });
+                    doc.setFont("helvetica", "normal");
+                    doc.setFontSize(7);
+                    doc.text(`Booking Ref ID: ${aptId} • Generated: ${dateStr} ${timeStr}`, 74, 24, { align: "center" });
+
+                    // Token Box
+                    doc.setFillColor(239, 246, 255); // #eff6ff
+                    doc.setDrawColor(30, 58, 138);
+                    doc.setLineWidth(0.8);
+                    doc.roundedRect(12, 34, 124, 26, 3, 3, 'FD');
+
+                    doc.setTextColor(30, 58, 138);
+                    doc.setFont("helvetica", "bold");
+                    doc.setFontSize(9);
+                    doc.text("PATIENT OPD QUEUE TOKEN", 74, 41, { align: "center" });
+
+                    doc.setTextColor(220, 38, 38); // Red
+                    doc.setFontSize(28);
+                    doc.text(`TOKEN #${tokenNo}`, 74, 54, { align: "center" });
+
+                    // Details Table Frame
+                    doc.setFillColor(255, 255, 255);
+                    doc.setDrawColor(203, 213, 225);
+                    doc.setLineWidth(0.4);
+                    doc.roundedRect(12, 65, 124, 92, 2, 2, 'S');
+
+                    const fields = [
+                        ["Patient Name:", data.patient_name || "Valued Patient"],
+                        ["Age / Gender:", ageGender],
+                        ["Mobile Number:", mobile],
+                        ["Address:", address],
+                        ["Consulting Doctor:", docName],
+                        ["Hospital Unit:", hospName],
+                        ["Branch City:", city],
+                        ["Payment Status:", status],
+                        ["Queue Token No.:", `#${tokenNo}`]
+                    ];
+
+                    let yPos = 73;
+                    fields.forEach(([lbl, val], idx) => {
+                        if (idx % 2 === 0) {
+                            doc.setFillColor(248, 250, 252);
+                            doc.rect(12.5, yPos - 5, 123, 9, 'F');
+                        }
+                        doc.setFont("helvetica", "bold");
+                        doc.setFontSize(8.5);
+                        doc.setTextColor(71, 85, 105);
+                        doc.text(lbl, 16, yPos);
+
+                        doc.setFont("helvetica", "normal");
+                        doc.setTextColor(15, 23, 42);
+                        doc.text(String(val), 58, yPos);
+
+                        yPos += 9.5;
+                    });
+
+                    // Barcode Graphic Box
+                    doc.setFillColor(241, 245, 249);
+                    doc.rect(12, 162, 124, 22, 'F');
+                    doc.setDrawColor(15, 23, 42);
+                    doc.setLineWidth(0.5);
+
+                    let bx = 24;
+                    for (let i = 0; i < 48; i++) {
+                        const lw = (i % 3 === 0 || i % 5 === 0) ? 0.7 : 0.3;
+                        doc.line(bx, 165, bx, 175);
+                        bx += (lw + 1.2);
+                    }
+
+                    doc.setFont("helvetica", "bold");
+                    doc.setFontSize(7);
+                    doc.setTextColor(100, 116, 139);
+                    doc.text(`VERIFIED DIGITAL TOKEN PASS • ID: ${aptId}`, 74, 180, { align: "center" });
+                } catch(err) {
+                    console.error("jsPDF generation error:", err);
+                    showPopup("Error generating PDF: " + err.message, true);
+                    return;
+                }
+            }
+
+            deliverGeneratedPdf(doc, filename, `Token #${tokenNo} Slip`);
+        }
+
+        // Guaranteed Client-Side jsPDF Engine for Monthly Ledger Report
+        function generateClientLedgerPdf(city, hosp, docName, month, records = [], summary = null) {
+            const jsPDFClass = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
+            if (!jsPDFClass) {
+                showPopup("PDF Engine loading... Retrying in 1s.", true);
+                return;
+            }
+
+            try {
+                const doc = new jsPDFClass({
+                    orientation: 'portrait',
+                    unit: 'mm',
+                    format: 'a4'
+                });
+
+                const targetMonth = month || new Date().toISOString().slice(0, 7);
+
+                // Header Navy Banner
+                doc.setFillColor(30, 58, 138); // #1e3a8a
+                doc.rect(0, 0, 210, 32, 'F');
+
+                doc.setTextColor(255, 255, 255);
+                doc.setFont("helvetica", "bold");
+                doc.setFontSize(15);
+                doc.text(`${(hosp || 'SMS HOSPITAL').toUpperCase()} — MONTHLY OPD LEDGER REPORT`, 105, 13, { align: "center" });
+
+                doc.setFont("helvetica", "normal");
+                doc.setFontSize(9);
+                doc.setTextColor(224, 231, 255);
+                doc.text(`Branch City: ${(city || 'All').toUpperCase()}  |  Doctor: ${docName || 'All Doctors'}  |  Target Month: ${targetMonth}`, 105, 20, { align: "center" });
+                doc.setFontSize(8);
+                doc.text(`Report Generated On: ${new Date().toLocaleString()}  |  Official Ledger Entry`, 105, 26, { align: "center" });
+
+                // Summary Stats Bar
+                let total = records.length;
+                let paid = summary ? summary.paid : records.filter(r => r.status === 'Paid').length;
+                let unpaid = summary ? summary.unpaid : records.filter(r => r.status === 'Unpaid').length;
+                let cancelled = summary ? summary.cancelled : records.filter(r => r.status === 'Cancelled').length;
+                let totalRevenue = paid * 200;
+
+                doc.setFillColor(241, 245, 249);
+                doc.setDrawColor(203, 213, 225);
+                doc.setLineWidth(0.4);
+                doc.roundedRect(12, 36, 186, 16, 2, 2, 'FD');
+
+                doc.setFont("helvetica", "bold");
+                doc.setFontSize(9);
+                doc.setTextColor(30, 58, 138);
+                doc.text(`Total Tokens: ${total}`, 18, 46);
+                doc.setTextColor(22, 163, 74);
+                doc.text(`Paid: ${paid} (₹${totalRevenue})`, 68, 46);
+                doc.setTextColor(202, 138, 4);
+                doc.text(`Unpaid: ${unpaid}`, 118, 46);
+                doc.setTextColor(220, 38, 38);
+                doc.text(`Cancelled: ${cancelled}`, 158, 46);
+
+                let y = 60;
+                doc.setFontSize(10);
+                doc.setFont("helvetica", "bold");
+                doc.setTextColor(30, 58, 138);
+                doc.text(`REGISTERED APPOINTMENTS LIST FOR ${targetMonth}`, 14, y);
+
+                y += 5;
+                doc.setFillColor(30, 58, 138);
+                doc.rect(12, y, 186, 8, 'F');
+
+                doc.setFontSize(8);
+                doc.setFont("helvetica", "bold");
+                doc.setTextColor(255, 255, 255);
+                doc.text("Token #", 15, y + 5.5);
+                doc.text("Patient Name", 32, y + 5.5);
+                doc.text("Age / Gender", 75, y + 5.5);
+                doc.text("Mobile", 102, y + 5.5);
+                doc.text("Doctor", 128, y + 5.5);
+                doc.text("Date", 162, y + 5.5);
+                doc.text("Status", 182, y + 5.5);
+
+                y += 8;
+                if (records.length === 0) {
+                    doc.setFont("helvetica", "italic");
+                    doc.setTextColor(100, 116, 139);
+                    doc.text("No registered patient records found for the selected month.", 16, y + 6);
+                } else {
+                    records.forEach((rec, idx) => {
+                        if (y > 272) {
+                            doc.addPage();
+                            y = 20;
+                            doc.setFillColor(30, 58, 138);
+                            doc.rect(12, y, 186, 8, 'F');
+                            doc.setFontSize(8);
+                            doc.setFont("helvetica", "bold");
+                            doc.setTextColor(255, 255, 255);
+                            doc.text("Token #", 15, y + 5.5);
+                            doc.text("Patient Name", 32, y + 5.5);
+                            doc.text("Age / Gender", 75, y + 5.5);
+                            doc.text("Mobile", 102, y + 5.5);
+                            doc.text("Doctor", 128, y + 5.5);
+                            doc.text("Date", 162, y + 5.5);
+                            doc.text("Status", 182, y + 5.5);
+                            y += 8;
+                        }
+
+                        if (idx % 2 === 1) {
+                            doc.setFillColor(248, 250, 252);
+                            doc.rect(12, y, 186, 7, 'F');
+                        }
+
+                        doc.setFont("helvetica", "bold");
+                        doc.setFontSize(8);
+                        doc.setTextColor(30, 58, 138);
+                        doc.text(`#${rec.token_no || idx+1}`, 15, y + 5);
+
+                        doc.setFont("helvetica", "normal");
+                        doc.setTextColor(15, 23, 42);
+                        doc.text(String(rec.patient_name || 'N/A').substring(0, 22), 32, y + 5);
+                        doc.text(`${rec.age || '30'}y / ${rec.gender || 'M'}`, 75, y + 5);
+                        doc.text(String(rec.mobile || 'N/A'), 102, y + 5);
+                        doc.text(String(rec.doctor_name || docName || 'General').substring(0, 18), 128, y + 5);
+
+                        const dateVal = rec.booking_date || rec.date || `${targetMonth}-15`;
+                        doc.text(String(dateVal), 162, y + 5);
+
+                        const st = rec.status || 'Paid';
+                        if (st === 'Paid') doc.setTextColor(22, 163, 74);
+                        else if (st === 'Cancelled') doc.setTextColor(220, 38, 38);
+                        else doc.setTextColor(202, 138, 4);
+
+                        doc.setFont("helvetica", "bold");
+                        doc.text(String(st), 182, y + 5);
+
+                        y += 7;
+                    });
+                }
+
+                const filename = `Report_${(hosp||'Hospital').replace(/\s+/g, '_')}_${targetMonth}.pdf`;
+                deliverGeneratedPdf(doc, filename, `Monthly Ledger (${targetMonth})`);
+            } catch(e) {
+                console.error("Ledger PDF generation error:", e);
+                showPopup("Failed to generate ledger PDF: " + e.message, true);
+            }
+        }
+
+        async function downloadReportPDF() {
+            const city = document.getElementById('rec_city').value.trim();
+            const hosp = document.getElementById('rec_hospital').value.trim();
+            const docName = document.getElementById('rec_doctor').value.trim();
+            const month = document.getElementById('report_month').value || new Date().toISOString().slice(0, 7);
+            if (!city || !hosp) return showPopup("Select City and Hospital first.", true);
+            showPopup(`📄 Generating real ledger PDF for ${month}...`);
+            const query = `city=${encodeURIComponent(city)}&hospital_name=${encodeURIComponent(hosp)}&doctor_name=${encodeURIComponent(docName)}&month=${encodeURIComponent(month)}`;
+            const filename = `Report_${(hosp || 'Hospital').replace(/\s+/g, '_')}_${month}.pdf`;
+
+            // Server PDF is the source of truth: it contains real MongoDB records.
+            try {
+                const res = await apiFetch(`/reception/download-pdf?${query}`);
+                const contentType = (res.headers.get('content-type') || '').toLowerCase();
+                if (res.ok && contentType.includes('application/pdf')) {
+                    const blob = await res.blob();
+                    deliverGeneratedPdfFromBlob(blob, filename, `Ledger Report ${month}`);
+                    return;
+                }
+                const errText = await res.text().catch(() => '');
+                console.warn('Server PDF response:', res.status, contentType, errText);
+            } catch (e) { console.warn('Server PDF failed:', e); }
+
+            // JSON fallback -> client PDF, still using only real records.
+            try {
+                const res = await apiFetch(`/reports/ledger/data?${query}`);
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.detail || 'Unable to load report data');
+                generateClientLedgerPdf(city, hosp, docName, month, Array.isArray(data.records) ? data.records : [], data.summary || null);
+            } catch (e) {
+                console.error('Report PDF fallback failed:', e);
+                showPopup("Could not generate report. Check the backend deployment and try again.", true);
+            }
+        }
+
+        async function downloadTokenSlipPDF(customData = null) {
+            let data = customData || currentTicketData || trackedTicketData;
+            if (!data) {
+                const mobInput = document.getElementById('track_mobile') ? document.getElementById('track_mobile').value.trim() : '';
+                if (mobInput) {
+                    try {
+                        const res = await apiFetch(`/patient/track/${encodeURIComponent(mobInput)}`);
+                        if (res.ok) data = await res.json();
+                    } catch (e) { console.warn(e); }
+                }
+            }
+            if (!data || !data.token_no) return showPopup("No appointment token found.", true);
+
+            showPopup(`📄 Generating PDF Slip for Token #${data.token_no}...`);
+            const query = `mobile=${encodeURIComponent(data.mobile || '')}&token_no=${encodeURIComponent(data.token_no)}&city=${encodeURIComponent(data.city || '')}&hospital_name=${encodeURIComponent(data.hospital_name || '')}&doctor_name=${encodeURIComponent(data.doctor_name || '')}&apt_id=${encodeURIComponent(data.apt_id || '')}`;
+            const filename = `Token_Slip_${data.token_no}.pdf`;
+
+            try {
+                const res = await apiFetch(`/patient/download-slip?${query}`);
+                const contentType = (res.headers.get('content-type') || '').toLowerCase();
+                if (res.ok && contentType.includes('application/pdf')) {
+                    const blob = await res.blob();
+                    deliverGeneratedPdfFromBlob(blob, filename, `Token Slip #${data.token_no}`);
+                    return;
+                }
+            } catch (e) { console.warn('Server token PDF failed:', e); }
+
+            const jsPDFClass = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
+            if (jsPDFClass) {
+                try { await generateClientTokenPdf(data); return; }
+                catch (e) { console.error(e); }
+            }
+            showPopup("PDF generation failed. Please check your internet connection and backend deployment.", true);
+        }
+
     </script>
 </body>
 </html>
