@@ -837,7 +837,6 @@
     <!-- INTERACTION LOGIC SCRIPT -->
     <script>
         const API_URL = "https://hospital-token-backend-tuv6.onrender.com/api";
-        const LOCAL_API_URL = "/api";
 
         let localDoctorsCache = [];
         let selectedDoctorData = null;
@@ -848,41 +847,33 @@
             return API_URL.replace(/\/api\/?$/, '');
         }
 
-        // Custom Universal Fetch Helper (Prioritize Remote Render Backend with Fast Timeout & Local Fallbacks)
+        // Production API helper: always use the deployed FastAPI backend.
+        // Do not fall back to the frontend origin because that creates misleading 404s.
         async function apiFetch(endpointPath, options = {}) {
             let cleanPath = endpointPath.startsWith('/') ? endpointPath : '/' + endpointPath;
-            let pathWithoutApi = cleanPath.startsWith('/api') ? cleanPath.substring(4) : cleanPath;
-            if (!pathWithoutApi.startsWith('/')) pathWithoutApi = '/' + pathWithoutApi;
+            if (cleanPath.startsWith('/api/')) cleanPath = cleanPath.substring(4);
+            if (cleanPath === '/api') cleanPath = '/';
+            const url = `${API_URL.replace(/\/+$/, '')}${cleanPath}`;
 
-            let remoteBase = API_URL.replace(/\/+$/, '');
-            let remoteUrl = remoteBase.endsWith('/api') ? `${remoteBase}${pathWithoutApi}` : `${remoteBase}/api${pathWithoutApi}`;
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 30000);
 
-            let localBase = getBackendBaseUrl().replace(/\/+$/, '');
-            let localUrlWithApi = `${localBase}/api${pathWithoutApi}`;
-            let localUrlDirect = `${localBase}${pathWithoutApi}`;
-
-            let urlsToTry = [
-                remoteUrl,
-                localUrlWithApi,
-                localUrlDirect
-            ];
-
-            let lastRes = null;
-            for (let url of urlsToTry) {
-                try {
-                    const controller = new AbortController();
-                    // 3.5s fast timeout for external Render backend to avoid freezing mobile/laptop browsers if Render is sleeping
-                    const timeoutMs = (url === remoteUrl) ? 3500 : 10000;
-                    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-                    const res = await fetch(url, { ...options, signal: controller.signal });
-                    clearTimeout(timeoutId);
-                    if (res.ok) return res;
-                    lastRes = res;
-                } catch (err) {
-                    console.warn(`Fetch error for ${url}:`, err);
+            try {
+                const headers = {
+                    ...(options.body && typeof options.body === 'string' ? {'Content-Type': 'application/json'} : {}),
+                    ...(options.headers || {})
+                };
+                const res = await fetch(url, { ...options, headers, signal: controller.signal });
+                return res;
+            } catch (err) {
+                if (err.name === 'AbortError') {
+                    throw new Error('Backend request timed out. Render may be waking up; please try again.');
                 }
+                console.error(`Fetch error for ${url}:`, err);
+                throw new Error('Backend server is unreachable. Check the Render deployment.');
+            } finally {
+                clearTimeout(timeoutId);
             }
-            return lastRes || new Response(JSON.stringify({ detail: "Backend Server Unreachable" }), { status: 503 });
         }
 
         // Custom Popup Alert Toast Function for EVERY Action
