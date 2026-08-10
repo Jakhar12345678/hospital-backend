@@ -318,6 +318,7 @@
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
                             <div>📍 <strong>Hospital Address:</strong> <span id="card_hosp_loc">Location</span></div>
                             <div>📞 <strong>Contact Mobile:</strong> <span id="card_hosp_mob" class="font-mono">Mobile</span></div>
+                            <div id="card_hosp_schemes" class="mt-2 flex flex-wrap gap-1"></div>
                         </div>
                         <!-- MAP BUTTON FOR SELECTED HOSPITAL -->
                         <div>
@@ -715,7 +716,15 @@
                             <label class="block text-xs font-bold text-gray-500 mb-1">Secret Dashboard Password</label>
                             <input type="password" id="h_password" placeholder="Set Password" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
                         </div>
+                        <div class="sm:col-span-2 bg-blue-50 border border-blue-200 rounded-lg p-4">
+                            <label class="block text-xs font-black text-blue-900 mb-2 uppercase">Government Schemes Available</label>
+                            <div class="flex flex-wrap gap-5">
+                                <label class="inline-flex items-center gap-2 text-sm font-bold text-gray-800 cursor-pointer"><input id="h_rghs" type="checkbox" class="w-4 h-4"> RGHS</label>
+                                <label class="inline-flex items-center gap-2 text-sm font-bold text-gray-800 cursor-pointer"><input id="h_pmjay" type="checkbox" class="w-4 h-4"> PMJAY Yojana</label>
+                            </div>
+                        </div>
                     </div>
+                    <p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2">New hospitals and doctors stay hidden from patients until admin verification.</p>
                     <button onclick="registerHospital()" class="mt-2 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs uppercase px-5 py-3 rounded-lg tracking-wider shadow transition cursor-pointer">
                         Register Hospital Unit 🏢
                     </button>
@@ -1048,38 +1057,44 @@
             showPopup(`Switched to ${tabName.toUpperCase()} Panel`);
         }
 
+        let bootstrapCache = null;
         async function loadGlobalCities() {
             try {
-                const res = await apiFetch('/meta/cities');
-                const cities = await res.json();
+                const res = await apiFetch('/meta/bootstrap');
+                if(!res.ok) throw new Error(await res.text());
+                bootstrapCache = await res.json();
+                const cities = bootstrapCache.cities || [];
                 const dl = document.getElementById('cities-dl');
                 const rdl = document.getElementById('rec-cities-dl');
                 dl.innerHTML = ""; rdl.innerHTML = "";
-                cities.forEach(c => {
-                    dl.innerHTML += `<option value="${c}">`;
-                    rdl.innerHTML += `<option value="${c}">`;
-                });
+                cities.forEach(c => { dl.innerHTML += `<option value="${c}">`; rdl.innerHTML += `<option value="${c}">`; });
             } catch(e) {
-                console.error("Error loading cities:", e);
+                console.error("Bootstrap failed, trying cities endpoint:", e);
+                try {
+                    const res = await apiFetch('/meta/cities');
+                    const cities = await res.json();
+                    const dl = document.getElementById('cities-dl'); const rdl = document.getElementById('rec-cities-dl');
+                    dl.innerHTML = ""; rdl.innerHTML = ""; cities.forEach(c => { dl.innerHTML += `<option value="${c}">`; rdl.innerHTML += `<option value="${c}">`; });
+                } catch(err) { console.error(err); }
             }
         }
 
         async function onCityChange(city) {
             if(!city) return;
             document.getElementById('doc-info-card').classList.add('hidden');
-            const res = await apiFetch(`/meta/hospitals?city=${encodeURIComponent(city.trim())}`);
-            const hospitals = await res.json();
+            const hospitals = bootstrapCache?.hospitals?.filter(h => String(h.city||'').toLowerCase() === city.trim().toLowerCase()) || null;
+            const finalHospitals = hospitals || await (async()=>{ const res=await apiFetch(`/meta/hospitals?city=${encodeURIComponent(city.trim())}`); return await res.json(); })();
             const select = document.getElementById('sb_hospital');
             select.innerHTML = '<option value="">-- Choose Hospital --</option>';
-            hospitals.forEach(h => { select.innerHTML += `<option value="${h.name}">${h.name}</option>`; });
+            finalHospitals.forEach(h => { const sc=[]; if(h.rghs || (h.schemes&&h.schemes.rghs)) sc.push('RGHS'); if(h.pmjay || (h.schemes&&h.schemes.pmjay)) sc.push('PMJAY'); const label=sc.length ? `${h.name} — ${sc.join(' • ')}` : h.name; select.innerHTML += `<option value="${h.name}">${label}</option>`; });
         }
 
         async function onHospitalChange(hospName) {
             const city = document.getElementById('sb_city').value;
             if(!city || !hospName) return;
             document.getElementById('doc-info-card').classList.add('hidden');
-            const res = await apiFetch(`/meta/doctors?city=${encodeURIComponent(city.trim())}&hospital_name=${encodeURIComponent(hospName.trim())}`);
-            localDoctorsCache = await res.json();
+            const cached = bootstrapCache?.doctors?.filter(d => String(d.city||'').toLowerCase() === city.trim().toLowerCase() && String(d.hospital_name||'').toLowerCase() === hospName.trim().toLowerCase());
+            localDoctorsCache = cached || await (async()=>{ const res=await apiFetch(`/meta/doctors?city=${encodeURIComponent(city.trim())}&hospital_name=${encodeURIComponent(hospName.trim())}`); return await res.json(); })();
             const select = document.getElementById('sb_doctor');
             select.innerHTML = '<option value="">-- Choose Doctor --</option>';
             localDoctorsCache.forEach(d => { select.innerHTML += `<option value="${d.name}">${d.name} (${d.speciality})</option>`; });
@@ -1120,6 +1135,8 @@
 
                     document.getElementById('card_hosp_loc').innerText = locStr;
                     document.getElementById('card_hosp_mob').innerText = mobStr;
+                    const sc = []; if(h && (h.rghs || (h.schemes&&h.schemes.rghs))) sc.push('✓ RGHS'); if(h && (h.pmjay || (h.schemes&&h.schemes.pmjay))) sc.push('✓ PMJAY Yojana');
+                    document.getElementById('card_hosp_schemes').innerHTML = sc.length ? sc.map(x=>`<span class=\"px-2 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black\">${x}</span>`).join('') : '<span class=\"text-[10px] text-gray-400 font-bold\">No government scheme listed</span>';
                     document.getElementById('card_hosp_map_btn').href = mapUrl;
                 });
 
@@ -1178,7 +1195,7 @@
             const hospitals = await res.json();
             const select = document.getElementById('rec_hospital');
             select.innerHTML = '<option value="">-- Choose Hospital --</option>';
-            hospitals.forEach(h => { select.innerHTML += `<option value="${h.name}">${h.name}</option>`; });
+            hospitals.forEach(h => { const sc=[]; if(h.rghs || (h.schemes&&h.schemes.rghs)) sc.push('RGHS'); if(h.pmjay || (h.schemes&&h.schemes.pmjay)) sc.push('PMJAY'); const label=sc.length ? `${h.name} — ${sc.join(' • ')}` : h.name; select.innerHTML += `<option value="${h.name}">${label}</option>`; });
         }
 
         async function onReceptionHospitalChange(hospName) {
@@ -1198,7 +1215,9 @@
                 location: document.getElementById('h_location').value,
                 map_url: document.getElementById('h_map_url').value,
                 mobile: document.getElementById('h_mobile').value,
-                password: document.getElementById('h_password').value
+                password: document.getElementById('h_password').value,
+                rghs: document.getElementById('h_rghs').checked,
+                pmjay: document.getElementById('h_pmjay').checked
             };
 
             if(!payload.city || !payload.name || !payload.mobile || !payload.password) {
@@ -1215,6 +1234,7 @@
                 showPopup("Hospital Unit Registered Successfully! 🎉");
                 document.getElementById('doc_h_city').value = payload.city;
                 document.getElementById('doc_h_name').value = payload.name;
+                bootstrapCache = null;
                 loadGlobalCities();
             } else { 
                 showPopup(data.detail || "Failed to register hospital.", true); 
