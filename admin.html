@@ -1,71 +1,68 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hospital Token — Private Admin</title>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#f1f5f9;color:#0f172a;font-family:Arial,sans-serif}.wrap{max-width:1100px;margin:auto;padding:18px}.card{background:#fff;border-radius:18px;padding:18px;margin-bottom:18px;box-shadow:0 3px 14px #00000012}.title{color:#173f8f;font-size:30px;font-weight:900;margin:0}.muted{color:#64748b}.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:15px}input{flex:1;min-width:220px;padding:13px;border:1px solid #cbd5e1;border-radius:10px;font-size:16px}button{border:0;border-radius:10px;padding:11px 15px;font-weight:800;cursor:pointer}button.blue{background:#1d4ed8;color:#fff}button.green{background:#059669;color:#fff}button.red{background:#dc2626;color:#fff}button.gray{background:#e2e8f0;color:#0f172a}.msg{margin-top:12px;font-weight:800}.ok{color:#059669}.err{color:#dc2626}.table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;min-width:720px}th,td{padding:11px;border-bottom:1px solid #e2e8f0;text-align:left;white-space:nowrap}th{font-size:13px;color:#334155;background:#f8fafc}.badge{display:inline-block;background:#dcfce7;color:#166534;border-radius:999px;padding:4px 8px;font-size:12px;font-weight:800}.empty{text-align:center;color:#94a3b8;padding:25px}.danger-note{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:12px;padding:12px;margin-top:15px;font-size:13px}
-</style>
+<script src="https://cdn.tailwindcss.com"></script>
 </head>
-<body>
-<div class="wrap">
-  <div class="card">
-    <h1 class="title">Private Admin Verification</h1>
-    <p class="muted">This page is not linked from the patient/reception application. Keep the admin key private.</p>
-    <div class="row">
-      <input id="key" type="password" autocomplete="off" placeholder="Enter Render ADMIN_KEY">
-      <button class="blue" onclick="loadPending()">Load Pending</button>
-      <button class="gray" onclick="clearAdmin()">Clear</button>
+<body class="bg-slate-100 min-h-screen text-slate-900">
+<div class="max-w-7xl mx-auto p-4 sm:p-8">
+  <div class="bg-white rounded-2xl shadow p-5 mb-5">
+    <h1 class="text-2xl font-black text-blue-900">Private Admin Verification</h1>
+    <p class="text-sm text-slate-500 mt-1">Not linked from the patient/reception app. New hospitals and doctors remain hidden from patients until approved here.</p>
+    <div class="grid sm:grid-cols-[1fr_auto] gap-2 mt-4">
+      <input id="key" type="password" autocomplete="off" placeholder="Enter Render ADMIN_KEY" class="border rounded-lg p-3 outline-none">
+      <div class="flex gap-2"><button onclick="checkKey()" class="bg-slate-700 hover:bg-slate-800 text-white font-bold px-4 py-3 rounded-lg">Test Key</button><button onclick="loadPending()" class="bg-blue-700 hover:bg-blue-800 text-white font-bold px-5 py-3 rounded-lg">Load Pending</button></div>
     </div>
-    <div id="msg" class="msg"></div>
-    <div class="danger-note">The key must match the <b>ADMIN_KEY</b> environment variable on your Render backend. Do not put the key inside index.html or main.py.</div>
+    <p id="msg" class="text-sm font-bold mt-3"></p>
   </div>
 
-  <div class="card">
-    <h2>Pending Hospitals</h2>
-    <div class="table-wrap"><table><thead><tr><th>Hospital</th><th>City</th><th>Schemes</th><th>Contact</th><th>Action</th></tr></thead><tbody id="hospitals"></tbody></table></div>
-  </div>
+  <section class="bg-white rounded-2xl shadow p-5 mb-5">
+    <div class="flex items-center justify-between gap-2 mb-3">
+      <h2 class="text-xl font-black">Pending Hospitals</h2><span id="hospitalCount" class="text-xs font-bold text-slate-500"></span>
+    </div>
+    <div class="overflow-auto"><table class="w-full text-sm"><thead><tr class="border-b text-left"><th class="p-2">Hospital</th><th class="p-2">City</th><th class="p-2">Schemes</th><th class="p-2">Contact</th><th class="p-2">Action</th></tr></thead><tbody id="hospitals"></tbody></table></div>
+  </section>
 
-  <div class="card">
-    <h2>Pending Doctors</h2>
-    <div class="table-wrap"><table><thead><tr><th>Doctor</th><th>Hospital</th><th>City</th><th>Speciality</th><th>Action</th></tr></thead><tbody id="doctors"></tbody></table></div>
-  </div>
+  <section class="bg-white rounded-2xl shadow p-5">
+    <div class="flex items-center justify-between gap-2 mb-3">
+      <h2 class="text-xl font-black">Pending Doctors</h2><span id="doctorCount" class="text-xs font-bold text-slate-500"></span>
+    </div>
+    <div class="overflow-auto"><table class="w-full text-sm"><thead><tr class="border-b text-left"><th class="p-2">Doctor</th><th class="p-2">Hospital</th><th class="p-2">City</th><th class="p-2">Speciality</th><th class="p-2">OPD</th><th class="p-2">Action</th></tr></thead><tbody id="doctors"></tbody></table></div>
+  </section>
 </div>
 <script>
 const API_URL='https://hospital-token-backend-tuv6.onrender.com/api';
-const $=id=>document.getElementById(id);
-function msg(t,error=false){$('msg').textContent=t;$('msg').className='msg '+(error?'err':'ok')}
-function key(){return $('key').value.trim()}
 function esc(v){return String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]))}
-async function api(path,method='GET'){
-  const k=key();
-  if(!k) throw new Error('Enter ADMIN_KEY first.');
-  const r=await fetch(API_URL+path,{method,headers:{'X-Admin-Key':k,'Accept':'application/json'}});
-  const d=await r.json().catch(()=>({detail:'Invalid server response'}));
-  if(!r.ok) throw new Error(d.detail||`Request failed (${r.status})`);
-  return d;
+function key(){return document.getElementById('key').value.trim()}
+function setMsg(t,err=false){const e=document.getElementById('msg');e.textContent=t;e.className='text-sm font-bold mt-3 '+(err?'text-red-600':'text-emerald-600')}
+function saveKey(){try{sessionStorage.setItem('hospital_admin_key',key())}catch(_){}}
+function restoreKey(){try{const k=sessionStorage.getItem('hospital_admin_key');if(k)document.getElementById('key').value=k}catch(_){}}
+async function checkKey(){try{saveKey();await call('/admin/check');setMsg('Admin key accepted by the deployed backend.')}catch(e){setMsg(e.message,true)}}
+async function call(path,method='GET'){
+  const k=key(); if(!k) throw new Error('Enter admin key first.');
+  const r=await fetch(API_URL+path,{method,headers:{'X-Admin-Key':k}});
+  const data=await r.json().catch(()=>({detail:'Invalid server response'}));
+  if(!r.ok) throw new Error(data.detail||'Request failed');
+  return data;
 }
 async function loadPending(){
-  try{
-    msg('Loading pending registrations...');
-    const d=await api('/admin/pending');
-    $('hospitals').innerHTML=d.hospitals.length?d.hospitals.map(h=>{
-      const schemes=[h.rghs?'RGHS':'',h.pmjay?'PMJAY Yojana':''].filter(Boolean).join(' • ')||'None';
-      return `<tr><td><b>${esc(h.name)}</b></td><td>${esc(h.city)}</td><td><span class="badge">${esc(schemes)}</span></td><td>${esc(h.mobile||'')}</td><td><button class="green" onclick="approve('hospital','${esc(h.id)}')">Approve</button> <button class="red" onclick="rejectItem('hospital','${esc(h.id)}')">Reject</button></td></tr>`
-    }).join(''):'<tr><td colspan="5" class="empty">No pending hospitals</td></tr>';
-    $('doctors').innerHTML=d.doctors.length?d.doctors.map(x=>`<tr><td><b>${esc(x.name)}</b></td><td>${esc(x.hospital_name)}</td><td>${esc(x.city)}</td><td>${esc(x.speciality)}</td><td><button class="green" onclick="approve('doctor','${esc(x.id)}')">Approve</button> <button class="red" onclick="rejectItem('doctor','${esc(x.id)}')">Reject</button></td></tr>`).join(''):'<tr><td colspan="5" class="empty">No pending doctors</td></tr>';
-    msg(`Loaded ${d.hospitals.length} hospital(s) and ${d.doctors.length} doctor(s).`);
-  }catch(e){msg(e.message,true)}
+  try{saveKey();
+    const d=await call('/admin/pending');
+    document.getElementById('hospitalCount').textContent=d.hospitals.length+' pending';
+    document.getElementById('doctorCount').textContent=d.doctors.length+' pending';
+    document.getElementById('hospitals').innerHTML=d.hospitals.length?d.hospitals.map(h=>{
+      const sc=[]; if(h.rghs||h.schemes?.rghs)sc.push('RGHS'); if(h.pmjay||h.schemes?.pmjay)sc.push('PMJAY Yojana');
+      return `<tr class="border-b"><td class="p-2 font-bold">${esc(h.name)}</td><td class="p-2">${esc(h.city)}</td><td class="p-2">${sc.length?sc.join(' • '):'None'}</td><td class="p-2">${esc(h.mobile)}</td><td class="p-2 whitespace-nowrap"><button onclick="verify('hospital','${esc(h.id)}')" class="bg-emerald-600 text-white px-3 py-1 rounded mr-1">Approve</button><button onclick="reject('hospital','${esc(h.id)}')" class="bg-red-600 text-white px-3 py-1 rounded">Reject</button></td></tr>`;
+    }).join(''):'<tr><td colspan="5" class="p-4 text-center text-slate-400">No pending hospitals</td></tr>';
+    document.getElementById('doctors').innerHTML=d.doctors.length?d.doctors.map(x=>`<tr class="border-b"><td class="p-2 font-bold">${esc(x.name)}</td><td class="p-2">${esc(x.hospital_name)}</td><td class="p-2">${esc(x.city)}</td><td class="p-2">${esc(x.speciality)}</td><td class="p-2 whitespace-pre-wrap text-xs">${esc(Object.entries(x.opd_timing||{}).map(([k,v])=>k.slice(0,3)+': '+v).join('\n'))}</td><td class="p-2 whitespace-nowrap"><button onclick="verify('doctor','${esc(x.id)}')" class="bg-emerald-600 text-white px-3 py-1 rounded mr-1">Approve</button><button onclick="reject('doctor','${esc(x.id)}')" class="bg-red-600 text-white px-3 py-1 rounded">Reject</button></td></tr>`).join(''):'<tr><td colspan="6" class="p-4 text-center text-slate-400">No pending doctors</td></tr>';
+    setMsg('Pending list loaded successfully.');
+  }catch(e){setMsg(e.message,true)}
 }
-async function approve(type,id){
-  try{await api(`/admin/${type}/${encodeURIComponent(id)}/verify`,'POST');msg(`${type} approved successfully.`);await loadPending()}catch(e){msg(e.message,true)}
-}
-async function rejectItem(type,id){
-  if(!confirm(`Reject this ${type} registration?`)) return;
-  try{await api(`/admin/${type}/${encodeURIComponent(id)}/reject`,'POST');msg(`${type} rejected.`);await loadPending()}catch(e){msg(e.message,true)}
-}
-function clearAdmin(){$('key').value='';$('hospitals').innerHTML='';$('doctors').innerHTML='';msg('Admin key cleared.')}
+async function verify(type,id){try{await call(`/admin/${type}/${id}/verify`,'POST');setMsg(type+' approved.');await loadPending()}catch(e){setMsg(e.message,true)}}
+async function reject(type,id){if(!confirm('Reject and remove this registration?'))return;try{await call(`/admin/${type}/${id}/reject`,'POST');setMsg(type+' rejected.');await loadPending()}catch(e){setMsg(e.message,true)}}
+restoreKey();
 </script>
 </body>
 </html>

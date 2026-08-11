@@ -318,6 +318,7 @@
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
                             <div>📍 <strong>Hospital Address:</strong> <span id="card_hosp_loc">Location</span></div>
                             <div>📞 <strong>Contact Mobile:</strong> <span id="card_hosp_mob" class="font-mono">Mobile</span></div>
+                            <div id="card_hosp_schemes" class="mt-2 flex flex-wrap gap-1"></div>
                         </div>
                         <!-- MAP BUTTON FOR SELECTED HOSPITAL -->
                         <div>
@@ -715,7 +716,15 @@
                             <label class="block text-xs font-bold text-gray-500 mb-1">Secret Dashboard Password</label>
                             <input type="password" id="h_password" placeholder="Set Password" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
                         </div>
+                        <div class="sm:col-span-2 bg-blue-50 border border-blue-200 rounded-lg p-4">
+                            <label class="block text-xs font-black text-blue-900 mb-2 uppercase">Government Schemes Available</label>
+                            <div class="flex flex-wrap gap-5">
+                                <label class="inline-flex items-center gap-2 text-sm font-bold text-gray-800 cursor-pointer"><input id="h_rghs" type="checkbox" class="w-4 h-4"> RGHS</label>
+                                <label class="inline-flex items-center gap-2 text-sm font-bold text-gray-800 cursor-pointer"><input id="h_pmjay" type="checkbox" class="w-4 h-4"> PMJAY Yojana</label>
+                            </div>
+                        </div>
                     </div>
+                    <p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2">New hospitals and doctors stay hidden from patients until admin verification.</p>
                     <button onclick="registerHospital()" class="mt-2 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs uppercase px-5 py-3 rounded-lg tracking-wider shadow transition cursor-pointer">
                         Register Hospital Unit 🏢
                     </button>
@@ -836,7 +845,6 @@
 
     <!-- INTERACTION LOGIC SCRIPT -->
     <script>
-        // Production FastAPI backend — MongoDB Atlas is the source of truth.
         const API_URL = "https://hospital-token-backend-tuv6.onrender.com/api";
 
         let localDoctorsCache = [];
@@ -844,70 +852,44 @@
         let currentTicketData = null;
         let trackedTicketData = null;
 
-        let backendWarmPromise = null;
-        async function warmBackend() {
-            if (backendWarmPromise) return backendWarmPromise;
-            backendWarmPromise = (async () => {
-                let lastErr = null;
-                for (let attempt = 1; attempt <= 2; attempt++) {
-                    const controller = new AbortController();
-                    const timer = setTimeout(() => controller.abort(), 60000);
-                    try {
-                        const r = await fetch(`${API_URL.replace(/\/+$/, '')}/health`, {cache:'no-store', signal:controller.signal, credentials:'omit'});
-                        if (r.ok) return true;
-                        lastErr = new Error(`Backend health ${r.status}`);
-                    } catch(e) { lastErr=e; }
-                    finally { clearTimeout(timer); }
-                }
-                backendWarmPromise=null;
-                throw lastErr || new Error('Backend unavailable');
-            })();
-            return backendWarmPromise;
+        function getBackendBaseUrl() {
+            return API_URL.replace(/\/api\/?$/, '');
         }
 
+        // Production API helper: always use the deployed FastAPI backend.
+        // Do not fall back to the frontend origin because that creates misleading 404s.
         async function apiFetch(endpointPath, options = {}) {
             let cleanPath = endpointPath.startsWith('/') ? endpointPath : '/' + endpointPath;
-            if (!cleanPath.startsWith('/api/')) {
-                cleanPath = '/api' + cleanPath;
+            if (cleanPath.startsWith('/api/')) cleanPath = cleanPath.substring(4);
+            if (cleanPath === '/api') cleanPath = '/';
+            const url = `${API_URL.replace(/\/+$/, '')}${cleanPath}`;
+            const method = (options.method || 'GET').toUpperCase();
+            // Render cold-starts can take a little time. Retry GETs more aggressively,
+            // while never duplicating a POST/PUT/DELETE more than once.
+            const maxAttempts = (method === 'GET' || method === 'HEAD') ? 4 : 1;
+            let lastErr = null;
+            for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), attempt === 1 ? 20000 : 30000);
+                try {
+                    const headers = {
+                        ...(options.body && typeof options.body === 'string' ? {'Content-Type': 'application/json'} : {}),
+                        ...(options.headers || {})
+                    };
+                    const res = await fetch(url, { ...options, headers, signal: controller.signal });
+                    if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < maxAttempts) {
+                        await new Promise(r => setTimeout(r, 900 * attempt));
+                        continue;
+                    }
+                    return res;
+                } catch (err) {
+                    lastErr = err;
+                    if (attempt < maxAttempts) { await new Promise(r => setTimeout(r, 700 * attempt)); continue; }
+                } finally { clearTimeout(timeoutId); }
             }
-
-            const url = `${API_URL.replace(/\/+$/, '')}${cleanPath.substring(4)}`;
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 20000);
-
-            try {
-                const headers = { ...(options.headers || {}) };
-                if (options.body && !headers['Content-Type']) {
-                    headers['Content-Type'] = 'application/json';
-                }
-
-                const res = await fetch(url, {
-                    ...options,
-                    headers,
-                    signal: controller.signal,
-                    credentials: 'omit'
-                });
-
-                if (!res.ok) {
-                    let detail = `Request failed (${res.status})`;
-                    try {
-                        const data = await res.clone().json();
-                        detail = data.detail || data.message || detail;
-                    } catch (_) {}
-                    console.error("API error:", url, detail);
-                }
-                return res;
-            } catch (err) {
-                console.error("Production backend request failed:", err);
-                return new Response(
-                    JSON.stringify({ detail: err.name === 'AbortError'
-                        ? "Backend took too long to respond. Please try again."
-                        : "Production backend is unreachable. Please check your internet connection." }),
-                    { status: 503, headers: { 'Content-Type': 'application/json' } }
-                );
-            } finally {
-                clearTimeout(timeoutId);
-            }
+            if (lastErr && lastErr.name === 'AbortError') throw new Error('Backend request timed out. Render may be waking up; please try again.');
+            console.error(`Fetch error for ${url}:`, lastErr);
+            throw new Error('Backend server is unreachable. Check the Render deployment.');
         }
 
         // Custom Popup Alert Toast Function for EVERY Action
@@ -947,9 +929,7 @@
         window.addEventListener('DOMContentLoaded', () => {
             const now = new Date();
             document.getElementById('report_month').value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-            warmBackend().catch(e => console.warn('Backend warm-up:', e)).finally(() => loadGlobalCities());
-            // Keep the backend warm while the app is actively open. This does not bypass Render idle rules when nobody is using the app.
-            setInterval(() => warmBackend().catch(() => {}), 10 * 60 * 1000);
+            loadGlobalCities();
 
             // Background Realtime Polling Interval (Every 4s)
             setInterval(async () => {
@@ -1084,38 +1064,53 @@
             showPopup(`Switched to ${tabName.toUpperCase()} Panel`);
         }
 
+        let bootstrapCache = null;
+        function renderBootstrapLists(data) {
+            const cities = data?.cities || [];
+            const dl = document.getElementById('cities-dl');
+            const rdl = document.getElementById('rec-cities-dl');
+            if (!dl || !rdl) return;
+            dl.innerHTML = ""; rdl.innerHTML = "";
+            cities.forEach(c => { dl.innerHTML += `<option value="${c}">`; rdl.innerHTML += `<option value="${c}">`; });
+        }
         async function loadGlobalCities() {
+            // UI becomes usable immediately from the last session's metadata; backend remains the source of truth.
             try {
-                const res = await apiFetch('/meta/cities');
-                const cities = await res.json();
-                const dl = document.getElementById('cities-dl');
-                const rdl = document.getElementById('rec-cities-dl');
-                dl.innerHTML = ""; rdl.innerHTML = "";
-                cities.forEach(c => {
-                    dl.innerHTML += `<option value="${c}">`;
-                    rdl.innerHTML += `<option value="${c}">`;
-                });
+                const cached = sessionStorage.getItem('hospital_token_bootstrap');
+                if (cached) { bootstrapCache = JSON.parse(cached); renderBootstrapLists(bootstrapCache); }
+            } catch (_) {}
+            try {
+                const res = await apiFetch('/meta/bootstrap');
+                if(!res.ok) throw new Error(await res.text());
+                bootstrapCache = await res.json();
+                try { sessionStorage.setItem('hospital_token_bootstrap', JSON.stringify(bootstrapCache)); } catch (_) {}
+                renderBootstrapLists(bootstrapCache);
             } catch(e) {
-                console.error("Error loading cities:", e);
+                console.error("Bootstrap failed, trying cities endpoint:", e);
+                try {
+                    const res = await apiFetch('/meta/cities');
+                    const cities = await res.json();
+                    renderBootstrapLists({cities, hospitals: bootstrapCache?.hospitals || [], doctors: bootstrapCache?.doctors || []});
+                } catch(err) { console.error(err); }
             }
         }
 
         async function onCityChange(city) {
             if(!city) return;
             document.getElementById('doc-info-card').classList.add('hidden');
-            const res = await apiFetch(`/meta/hospitals?city=${encodeURIComponent(city.trim())}`);
-            const hospitals = await res.json();
+            const hospitals = bootstrapCache?.hospitals?.filter(h => String(h.city||'').toLowerCase() === city.trim().toLowerCase()) || null;
+            const finalHospitals = hospitals || await (async()=>{ const res=await apiFetch(`/meta/hospitals?city=${encodeURIComponent(city.trim())}`); return await res.json(); })();
             const select = document.getElementById('sb_hospital');
             select.innerHTML = '<option value="">-- Choose Hospital --</option>';
-            hospitals.forEach(h => { select.innerHTML += `<option value="${h.name}">${h.name}</option>`; });
+            finalHospitals.forEach(h => { const sc=[]; if(h.rghs || (h.schemes&&h.schemes.rghs)) sc.push('RGHS'); if(h.pmjay || (h.schemes&&h.schemes.pmjay)) sc.push('PMJAY'); const label=sc.length ? `${h.name} — ${sc.join(' • ')}` : h.name; select.innerHTML += `<option value="${h.name}">${label}</option>`; });
         }
 
         async function onHospitalChange(hospName) {
             const city = document.getElementById('sb_city').value;
             if(!city || !hospName) return;
             document.getElementById('doc-info-card').classList.add('hidden');
-            const res = await apiFetch(`/meta/doctors?city=${encodeURIComponent(city.trim())}&hospital_name=${encodeURIComponent(hospName.trim())}`);
-            localDoctorsCache = await res.json();
+            const cached = bootstrapCache?.doctors?.filter(d => String(d.city||'').toLowerCase() === city.trim().toLowerCase() && String(d.hospital_name||'').toLowerCase() === hospName.trim().toLowerCase());
+            localDoctorsCache = cached || await (async()=>{ const res=await apiFetch(`/meta/doctors?city=${encodeURIComponent(city.trim())}&hospital_name=${encodeURIComponent(hospName.trim())}`); return await res.json(); })();
             const select = document.getElementById('sb_doctor');
             select.innerHTML = '<option value="">-- Choose Doctor --</option>';
             localDoctorsCache.forEach(d => { select.innerHTML += `<option value="${d.name}">${d.name} (${d.speciality})</option>`; });
@@ -1156,6 +1151,8 @@
 
                     document.getElementById('card_hosp_loc').innerText = locStr;
                     document.getElementById('card_hosp_mob').innerText = mobStr;
+                    const sc = []; if(h && (h.rghs || (h.schemes&&h.schemes.rghs))) sc.push('✓ RGHS'); if(h && (h.pmjay || (h.schemes&&h.schemes.pmjay))) sc.push('✓ PMJAY Yojana');
+                    document.getElementById('card_hosp_schemes').innerHTML = sc.length ? sc.map(x=>`<span class=\"px-2 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black\">${x}</span>`).join('') : '<span class=\"text-[10px] text-gray-400 font-bold\">No government scheme listed</span>';
                     document.getElementById('card_hosp_map_btn').href = mapUrl;
                 });
 
@@ -1214,7 +1211,7 @@
             const hospitals = await res.json();
             const select = document.getElementById('rec_hospital');
             select.innerHTML = '<option value="">-- Choose Hospital --</option>';
-            hospitals.forEach(h => { select.innerHTML += `<option value="${h.name}">${h.name}</option>`; });
+            hospitals.forEach(h => { const sc=[]; if(h.rghs || (h.schemes&&h.schemes.rghs)) sc.push('RGHS'); if(h.pmjay || (h.schemes&&h.schemes.pmjay)) sc.push('PMJAY'); const label=sc.length ? `${h.name} — ${sc.join(' • ')}` : h.name; select.innerHTML += `<option value="${h.name}">${label}</option>`; });
         }
 
         async function onReceptionHospitalChange(hospName) {
@@ -1234,7 +1231,9 @@
                 location: document.getElementById('h_location').value,
                 map_url: document.getElementById('h_map_url').value,
                 mobile: document.getElementById('h_mobile').value,
-                password: document.getElementById('h_password').value
+                password: document.getElementById('h_password').value,
+                rghs: document.getElementById('h_rghs').checked,
+                pmjay: document.getElementById('h_pmjay').checked
             };
 
             if(!payload.city || !payload.name || !payload.mobile || !payload.password) {
@@ -1248,9 +1247,10 @@
             });
             const data = await res.json();
             if(res.ok) {
-                showPopup("Hospital registered. It will appear to patients after admin verification. 🎉");
+                showPopup("Hospital Unit Registered Successfully! 🎉");
                 document.getElementById('doc_h_city').value = payload.city;
                 document.getElementById('doc_h_name').value = payload.name;
+                bootstrapCache = null;
                 loadGlobalCities();
             } else { 
                 showPopup(data.detail || "Failed to register hospital.", true); 
@@ -1294,7 +1294,7 @@
             const data = await res.json();
 
             if(res.ok) {
-                showPopup(docId ? "Doctor Profile updated successfully! 🩺" : "Doctor added. Admin verification is required before patients can book. 🩺");
+                showPopup(docId ? "Doctor Profile updated successfully! 🩺" : "Doctor profile created successfully! 🩺");
                 resetDoctorForm();
                 loadDoctorsListForSetup();
             } else { 
@@ -1381,6 +1381,19 @@
             document.getElementById('doc_fees').value = "200";
             document.getElementById('add-doc-submit-btn').innerText = "Save Doctor Profile";
             document.getElementById('cancel-doc-edit-btn').classList.add('hidden');
+        }
+
+        function clientBookingWindowOpen(doc) {
+            if (!doc || !doc.opd_timing) return true; // backend remains the final authority
+            const day = ['sunday','monday','tuesday','wednesday','thursday','friday','saturday'][new Date().getDay()];
+            const raw = String(doc.opd_timing[day] || 'Closed').trim().toUpperCase().replace(/[–—]/g,'-');
+            if (!raw || /^(CLOSED|OFF|HOLIDAY|N\/A|NA)$/.test(raw)) return false;
+            const m = raw.match(/(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?\s*-\s*(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?/);
+            if (!m) return true;
+            let h1=+m[1], mi1=+(m[2]||0), ap1=m[3]||m[6]||'AM', h2=+m[4], mi2=+(m[5]||0), ap2=m[6]||ap1;
+            const mins=(h,mi,ap)=>{if(h===12)h=0;if(ap==='PM')h+=12;return h*60+mi};
+            const now=new Date(); const cur=now.getHours()*60+now.getMinutes();
+            return cur>=mins(h1,mi1,ap1) && cur<mins(h2,mi2,ap2);
         }
 
         async function bookAppointment() {
@@ -1591,6 +1604,7 @@
                     id: trackedTicketData.apt_id,
                     token_no: trackedTicketData.token_no,
                     mobile: trackedTicketData.mobile,
+                    city: trackedTicketData.city || document.getElementById('track_city')?.value || document.getElementById('sb_city')?.value || '',
                     hospital_name: trackedTicketData.hospital_name,
                     doctor_name: trackedTicketData.doctor_name
                 })
@@ -1652,7 +1666,7 @@
                     tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-gray-500 font-medium">No appointments booked for today yet.</td></tr>`;
                 } else {
                     data.tokens.forEach(t => {
-                        const isCurrent = t.token_no === data.live_ongoing;
+                        const isCurrent = Number(t.token_no) === Number(data.live_ongoing);
                         const rowBg = isCurrent ? "bg-amber-50/80 font-bold" : (t.status === "Cancelled" ? "bg-red-50/50 opacity-60" : "hover:bg-gray-50");
                         
                         let statusBadge = `<span class="bg-amber-100 text-amber-800 px-2.5 py-1 rounded text-xs font-bold">Unpaid</span>`;
@@ -1687,33 +1701,29 @@
             }
         }
 
+        let receptionActionBusy = false;
         async function triggerReceptionAction(action, targetToken = null) {
-            const city = document.getElementById('rec_city').value;
-            const hosp = document.getElementById('rec_hospital').value;
-            const doc = document.getElementById('rec_doctor').value;
-
-            const payload = {
-                action,
-                city,
-                hospital_name: hosp,
-                doctor_name: doc,
-                target_token: targetToken ? Number(targetToken) : null
-            };
-
-            const query = `action=${action}&city=${encodeURIComponent(city)}&hospital_name=${encodeURIComponent(hosp)}&doctor_name=${encodeURIComponent(doc)}&target_token=${targetToken || ''}`;
-            
-            const res = await apiFetch(`/reception/action?${query}`, {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify(payload)
-            });
-            const data = await res.json();
-
-            if(res.ok) {
-                showPopup(data.message || "Action updated successfully!");
-                loadReceptionPanel(true); // Refresh table
-            } else {
-                showPopup(data.detail || "Action failed.", true);
+            if (receptionActionBusy) return showPopup('Please wait for the previous reception action to finish.', true);
+            receptionActionBusy = true;
+            const city = document.getElementById('rec_city').value.trim();
+            const hosp = document.getElementById('rec_hospital').value.trim();
+            const doc = document.getElementById('rec_doctor').value.trim();
+            if (!city || !hosp) return showPopup("Select City and Hospital first.", true);
+            try {
+                const res = await apiFetch('/reception/action', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({action, city, hospital_name: hosp, doctor_name: doc, target_token: targetToken})
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(data.detail || `Action failed (${res.status})`);
+                showPopup(data.message || "Action completed successfully!", action === 'next' && !data.called_token);
+                await loadReceptionPanel(true);
+            } catch (err) {
+                console.error("Reception action error:", err);
+                showPopup(err.message || "Reception action failed.", true);
+            } finally {
+                receptionActionBusy = false;
             }
         }
 
@@ -2225,138 +2235,75 @@
         }
 
         async function downloadReportPDF() {
-            const city = document.getElementById('rec_city').value;
-            const hosp = document.getElementById('rec_hospital').value;
-            const doc = document.getElementById('rec_doctor').value;
-            const monthInput = document.getElementById('report_month').value;
-            const month = monthInput || new Date().toISOString().slice(0, 7);
+            const city = document.getElementById('rec_city').value.trim();
+            const hosp = document.getElementById('rec_hospital').value.trim();
+            const docName = document.getElementById('rec_doctor').value.trim();
+            const month = document.getElementById('report_month').value || new Date().toISOString().slice(0, 7);
+            if (!city || !hosp) return showPopup("Select City and Hospital first.", true);
+            showPopup(`📄 Generating real ledger PDF for ${month}...`);
+            const query = `city=${encodeURIComponent(city)}&hospital_name=${encodeURIComponent(hosp)}&doctor_name=${encodeURIComponent(docName)}&month=${encodeURIComponent(month)}`;
+            const filename = `Report_${(hosp || 'Hospital').replace(/\s+/g, '_')}_${month}.pdf`;
 
-            showPopup(`📄 Fetching & Generating PDF Ledger Report for ${month}...`);
-
-            let fetchedRecords = null;
-            let summaryData = null;
-
-            // Step 1: Try fetching json monthly records from backend API
+            // Server PDF is the source of truth: it contains real MongoDB records.
             try {
-                const query = `city=${encodeURIComponent(city)}&hospital_name=${encodeURIComponent(hosp)}&doctor_name=${encodeURIComponent(doc)}&month=${encodeURIComponent(month)}`;
-                const base = getBackendBaseUrl();
-                const jsonUrl = `${base}/api/reports/ledger/data?${query}`;
-
-                const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 3500);
-                const res = await fetch(jsonUrl, { signal: controller.signal });
-                clearTimeout(timeoutId);
-
-                if (res.ok) {
-                    const jsonRes = await res.json();
-                    if (jsonRes && jsonRes.records && jsonRes.records.length > 0) {
-                        fetchedRecords = jsonRes.records;
-                        summaryData = jsonRes.summary;
-                    }
+                const res = await apiFetch(`/reception/download-pdf?${query}`);
+                const contentType = (res.headers.get('content-type') || '').toLowerCase();
+                if (res.ok && contentType.includes('application/pdf')) {
+                    const blob = await res.blob();
+                    deliverGeneratedPdfFromBlob(blob, filename, `Ledger Report ${month}`);
+                    return;
                 }
-            } catch (err) {
-                console.warn("API ledger JSON fetch warning:", err);
+                const errText = await res.text().catch(() => '');
+                console.warn('Server PDF response:', res.status, contentType, errText);
+            } catch (e) { console.warn('Server PDF failed:', e); }
+
+            // JSON fallback -> client PDF, still using only real records.
+            try {
+                const res = await apiFetch(`/reports/ledger/data?${query}`);
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.detail || 'Unable to load report data');
+                generateClientLedgerPdf(city, hosp, docName, month, Array.isArray(data.records) ? data.records : [], data.summary || null);
+            } catch (e) {
+                console.error('Report PDF fallback failed:', e);
+                showPopup("Could not generate report. Check the backend deployment and try again.", true);
             }
-
-            // Step 2: Client jsPDF engine call
-            const jsPDFClass = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
-            if (jsPDFClass) {
-                const recsToUse = (fetchedRecords && fetchedRecords.length > 0) ? fetchedRecords : (localReceptionAppointmentsCache || []);
-                generateClientLedgerPdf(city, hosp, doc, month, recsToUse, summaryData);
-                return;
-            }
-
-            // Step 3: Fallback server fetch
-            const query = `city=${encodeURIComponent(city)}&hospital_name=${encodeURIComponent(hosp)}&doctor_name=${encodeURIComponent(doc)}&month=${encodeURIComponent(month)}`;
-            const filename = `Report_${(hosp||'Hospital').replace(/\s+/g, '_')}_${month}.pdf`;
-
-            const base = getBackendBaseUrl();
-            const candidateUrls = [
-                `${base}/api/reception/download-pdf?${query}`,
-                `${base}/reception/download-pdf?${query}`,
-                `${API_URL}/reception/download-pdf?${query}`
-            ];
-
-            for (let url of candidateUrls) {
-                try {
-                    const controller = new AbortController();
-                    const timeoutId = setTimeout(() => controller.abort(), 4000);
-                    const res = await fetch(url, { signal: controller.signal });
-                    clearTimeout(timeoutId);
-                    const contentType = res.headers.get('content-type') || '';
-                    if (res.ok && (contentType.includes('application/pdf') || contentType.includes('octet-stream'))) {
-                        const blob = await res.blob();
-                        deliverGeneratedPdfFromBlob(blob, filename, `Ledger Report ${month}`);
-                        return;
-                    }
-                } catch(e) {
-                    console.warn(`PDF download fetch failed for ${url}:`, e);
-                }
-            }
-
-            showPopup("⚠️ Could not generate PDF. Please select a valid month.", true);
         }
 
         async function downloadTokenSlipPDF(customData = null) {
             let data = customData || currentTicketData || trackedTicketData;
-            if(!data) {
-                const mobInput = document.getElementById('tr_mobile') ? document.getElementById('tr_mobile').value : '';
+            if (!data) {
+                const mobInput = document.getElementById('track_mobile') ? document.getElementById('track_mobile').value.trim() : '';
                 if (mobInput) {
-                    showPopup("Fetching ticket data for " + mobInput + "...");
                     try {
                         const res = await apiFetch(`/patient/track/${encodeURIComponent(mobInput)}`);
-                        if (res.ok) {
-                            const trackData = await res.json();
-                            if (trackData && trackData.patient_name) {
-                                data = trackData;
-                            }
-                        }
-                    } catch(e) {}
+                        if (res.ok) data = await res.json();
+                    } catch (e) { console.warn(e); }
                 }
             }
-
-            if(!data) return showPopup("No active appointment token found to generate PDF!", true);
+            if (!data || !data.token_no) return showPopup("No appointment token found.", true);
 
             showPopup(`📄 Generating PDF Slip for Token #${data.token_no}...`);
-
-            // Primary: Instant Client-Side jsPDF Engine
-            const jsPDFClass = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
-            if (jsPDFClass) {
-                generateClientTokenPdf(data);
-                return;
-            }
-
-            // Fallback: server fetch with timeout
-            const query = `mobile=${encodeURIComponent(data.mobile||'')}&token_no=${data.token_no||''}&city=${encodeURIComponent(data.city||'')}&hospital_name=${encodeURIComponent(data.hospital_name||'')}&doctor_name=${encodeURIComponent(data.doctor_name||'')}&apt_id=${encodeURIComponent(data.apt_id||'')}`;
+            const query = `mobile=${encodeURIComponent(data.mobile || '')}&token_no=${encodeURIComponent(data.token_no)}&city=${encodeURIComponent(data.city || '')}&hospital_name=${encodeURIComponent(data.hospital_name || '')}&doctor_name=${encodeURIComponent(data.doctor_name || '')}&apt_id=${encodeURIComponent(data.apt_id || '')}`;
             const filename = `Token_Slip_${data.token_no}.pdf`;
 
-            const base = getBackendBaseUrl();
-            const candidateUrls = [
-                `${base}/api/patient/download-slip?${query}`,
-                `${base}/patient/download-slip?${query}`,
-                `${API_URL}/patient/download-slip?${query}`
-            ];
-
-            for (let url of candidateUrls) {
-                try {
-                    const controller = new AbortController();
-                    const timeoutId = setTimeout(() => controller.abort(), 2500);
-                    const res = await fetch(url, { signal: controller.signal });
-                    clearTimeout(timeoutId);
-                    const contentType = res.headers.get('content-type') || '';
-                    if (res.ok && (contentType.includes('application/pdf') || contentType.includes('octet-stream'))) {
-                        const blob = await res.blob();
-                        deliverGeneratedPdfFromBlob(blob, filename, `Token #${data.token_no} Slip`);
-                        return;
-                    }
-                } catch(e) {
-                    console.warn(`PDF slip download fetch failed for ${url}:`, e);
+            try {
+                const res = await apiFetch(`/patient/download-slip?${query}`);
+                const contentType = (res.headers.get('content-type') || '').toLowerCase();
+                if (res.ok && contentType.includes('application/pdf')) {
+                    const blob = await res.blob();
+                    deliverGeneratedPdfFromBlob(blob, filename, `Token Slip #${data.token_no}`);
+                    return;
                 }
-            }
+            } catch (e) { console.warn('Server token PDF failed:', e); }
 
-            // Open Modal Fallback
-            openTokenSlipModal(data);
+            const jsPDFClass = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
+            if (jsPDFClass) {
+                try { await generateClientTokenPdf(data); return; }
+                catch (e) { console.error(e); }
+            }
+            showPopup("PDF generation failed. Please check your internet connection and backend deployment.", true);
         }
+
     </script>
 </body>
 </html>
