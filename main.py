@@ -4,7 +4,6 @@ import re
 import asyncio
 import datetime as dt
 from typing import Any, Dict, List, Optional, Union
-from xml.sax.saxutils import escape as xml_escape
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Query, Body, Header
@@ -153,21 +152,11 @@ def todays_schedule(doc: Optional[dict]) -> Optional[tuple[int, int]]:
     return parse_time_range((doc.get("opd_timing") or {}).get(key, "Closed"))
 
 def booking_window_ok(doc: Optional[dict]) -> tuple[bool, str]:
-    """Server-side booking gate. Never trust the frontend clock/button state."""
-    if not doc:
-        return False, "Doctor not found."
-    schedule = todays_schedule(doc)
-    # Accept legacy schedule formats as well as the current opd_timing map.
-    if schedule is None:
-        legacy = doc.get("opd_time") or doc.get("opd_hours") or doc.get("timing")
-        if isinstance(legacy, str):
-            schedule = parse_time_range(legacy)
-    if not schedule:
+    rng = todays_schedule(doc)
+    if not rng:
         return False, "Doctor OPD is closed today."
-    start_min, end_min = schedule
+    _, end_min = rng
     cur = now_ist().hour * 60 + now_ist().minute
-    if cur < start_min:
-        return False, "Today's OPD has not started yet. Token booking is not open."
     if cur >= end_min:
         return False, "Today's OPD time has ended. Token booking is closed."
     return True, ""
@@ -188,10 +177,7 @@ def mem_doctor_available(city,hosp,doc):
     return bool(mem_db["doctor_statuses"].get(date_key(city,hosp,doc), True))
 
 def require_admin(key: Optional[str], header_key: Optional[str] = None):
-    supplied = clean(key or header_key)
-    if not supplied or supplied != ADMIN_KEY:
-        raise HTTPException(status_code=401, detail="Invalid admin key.")
-    return True
+    key = key or header_key
     if not key or key.strip() != ADMIN_KEY:
         raise HTTPException(status_code=401, detail="Invalid admin key.")
 
@@ -424,8 +410,27 @@ async def book_token(patient: PatientModel):
             existing=await mongo_db.appointments.find_one({"mobile":mobile,"city":city,"hospital_name":hosp,"doctor_name":doc,"booking_date":today,"status":{"$ne":"Cancelled"}})
             if existing: raise HTTPException(400,f"A token (#{existing.get('token_no')}) has already been booked today using this mobile number for Dr. {doc}!")
             k=date_key(city,hosp,doc,today)
-            counter=await mongo_db.counters.find_one_and_update({"id":k},{"$inc":{"seq":1},"$set":{"date":today}},{"upsert":True,"return_document":ReturnDocument.AFTER})
-            token_no=int(counter["seq"])
+            # Allocate the token atomically and always read the UPDATED document.
+            # Some Mongo/Motor combinations can return None from find_one_and_update
+            # even with upsert=True; never subscript a None counter.
+            counter = None
+            for _attempt in range(3):
+                counter = await mongo_db.counters.find_one_and_update(
+                    {"id": k},
+                    {"$inc": {"seq": 1}, "$set": {"date": today}},
+                    upsert=True,
+                    return_document=ReturnDocument.AFTER,
+                )
+                if counter and counter.get("seq") is not None:
+                    break
+                await asyncio.sleep(0.05)
+                counter = await mongo_db.counters.find_one({"id": k})
+                if counter and counter.get("seq") is not None:
+                    break
+
+            if not counter or counter.get("seq") is None:
+                raise RuntimeError("MongoDB token counter could not be created/read")
+            token_no = int(counter["seq"])
             p.update({"city":city,"hospital_name":hosp,"doctor_name":doc,"mobile":mobile,"token_no":token_no,"booking_date":today,"created_at":now_ist().isoformat(),"month_year":today[:7],"status":"Paid" if is_paid_status(p.get("status")) else "Unpaid","verified_snapshot":True})
             r=await mongo_db.appointments.insert_one(p); apt_id=str(r.inserted_id)
         except HTTPException: raise
@@ -484,29 +489,12 @@ async def reception_action(city: Optional[str]=Query(None),hospital_name: Option
     b=body_data or {}; city=clean(city or b.get("city")); hosp=clean(hospital_name or b.get("hospital_name")); doc=clean(doctor_name or b.get("doctor_name")); act=clean(action or b.get("action")); tok=target_token if target_token is not None else b.get("target_token")
     if not city or not hosp or not act: raise HTTPException(400,"City, hospital and action are required.")
     if act=="next":
-        # Strict queue rule: TODAY + Paid + not Cancelled + token must actually exist.
-        # Never increment a counter and never manufacture a token number.
-        rows=await today_appointments(city,hosp,doc)
-        paid_rows=[]
-        for a in rows:
-            try: tok_no=int(a.get("token_no",0) or 0)
-            except Exception: continue
-            if tok_no > 0 and is_paid_status(a.get("status")) and norm(a.get("status")) != "cancelled":
-                paid_rows.append((tok_no,a))
-        paid_rows.sort(key=lambda z:z[0])
-        current=await queue_current(city,hosp,doc)
-        # If the stored live number is not a real token from TODAY, discard it.
-        today_numbers={int(a.get("token_no",0) or 0) for a in rows if str(a.get("token_no","")).isdigit()}
-        if current and current not in today_numbers:
-            current=0
-            await set_queue_current(city,hosp,doc,0)
-        candidates=[item for item in paid_rows if item[0] > current]
-        if not candidates:
-            return {"status":"success","live_ongoing":current,"message":"No next PAID token is waiting. Queue has not advanced."}
-        nxt=candidates[0][0]
-        await set_queue_current(city,hosp,doc,nxt)
-        await set_emergency(city,hosp,doc,False)
-        return {"status":"success","live_ongoing":nxt,"called_token":nxt,"message":f"Token #{nxt} Called!"}
+        # Only PAID, non-cancelled tokens from TODAY can ever be called.
+        rows=await today_appointments(city,hosp,doc); current=await queue_current(city,hosp,doc)
+        candidates=[a for a in rows if is_paid_status(a.get("status")) and int(a.get("token_no",0))>current]
+        if not candidates: return {"status":"success","live_ongoing":current,"message":"No next PAID token is waiting."}
+        nxt=min(int(a["token_no"]) for a in candidates); await set_queue_current(city,hosp,doc,nxt); await set_emergency(city,hosp,doc,False)
+        return {"status":"success","live_ongoing":nxt,"message":f"Token #{nxt} Called!"}
     if act in {"emergency_on","emergency_off","emergency","toggle_emergency"}:
         state=True if act=="emergency_on" else False if act=="emergency_off" else not await is_emergency(city,hosp,doc); await set_emergency(city,hosp,doc,state)
         return {"status":"success","is_emergency":state,"message":"Emergency ON - queue paused." if state else "Emergency OFF - queue resumed."}
@@ -562,13 +550,13 @@ async def ledger_pdf(city: Optional[str]="",hospital_name: Optional[str]="",doct
     if not HAS_REPORTLAB: raise HTTPException(500,"ReportLab is not installed. Deploy the supplied requirements.txt.")
     buf=io.BytesIO(); doc=SimpleDocTemplate(buf,pagesize=letter,rightMargin=25,leftMargin=25,topMargin=25,bottomMargin=25); styles=getSampleStyleSheet(); story=[]
     title=ParagraphStyle("t",parent=styles["Heading1"],fontSize=16,alignment=1,spaceAfter=8); sub=ParagraphStyle("s",parent=styles["Normal"],fontSize=9,alignment=1,spaceAfter=12)
-    story += [Paragraph(xml_escape(f"{clean(hospital_name) or 'Hospital'} - Monthly OPD Ledger"),title),Paragraph(xml_escape(f"City: {clean(city) or 'All'} | Doctor: {clean(doctor_name) or 'All'} | Month: {month}"),sub)]
+    story += [Paragraph(f"{clean(hospital_name) or 'Hospital'} - Monthly OPD Ledger",title),Paragraph(f"City: {clean(city) or 'All'} | Doctor: {clean(doctor_name) or 'All'} | Month: {month}",sub)]
     paid=sum(x.get("status")=="Paid" for x in rows); unpaid=sum(x.get("status")=="Unpaid" for x in rows); cancelled=sum(x.get("status")=="Cancelled" for x in rows)
     story.append(Paragraph(f"Total Tokens: {len(rows)} | Paid: {paid} | Unpaid: {unpaid} | Cancelled: {cancelled}",styles["Normal"])); story.append(Spacer(1,10))
     data=[["Token","Patient","Doctor","Date","Status","Fee"]]
-    for x in rows: data.append([str(x.get("token_no","")),f"{x.get('patient_name','')} / {x.get('mobile','')}",xml_escape(str(x.get("doctor_name",""))),str(x.get("booking_date","")),str(x.get("status","")),f"Rs. {x.get('opd_fees',200)}"])
+    for x in rows: data.append([str(x.get("token_no","")),f"{x.get('patient_name','')} / {x.get('mobile','')}",str(x.get("doctor_name","")),str(x.get("booking_date","")),str(x.get("status","")),f"Rs. {x.get('opd_fees',200)}"])
     table=Table(data,repeatRows=1,colWidths=[45,150,120,70,65,50]); table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#1e3a8a")),("TEXTCOLOR",(0,0),(-1,0),colors.white),("GRID",(0,0),(-1,-1),0.4,colors.grey),("FONTSIZE",(0,0),(-1,-1),7),("VALIGN",(0,0),(-1,-1),"TOP")]))
-    story.append(table); doc.build(story); buf.seek(0); return StreamingResponse(buf,media_type="application/pdf",headers={"Content-Disposition":f'attachment; filename="Report_{(clean(hospital_name) or "Hospital").replace(" ","_")}_{month}.pdf"',"Cache-Control":"no-store","Content-Length":str(len(buf.getvalue()))})
+    story.append(table); doc.build(story); buf.seek(0); return StreamingResponse(buf,media_type="application/pdf",headers={"Content-Disposition":f'attachment; filename="Report_{(clean(hospital_name) or "Hospital").replace(" ","_")}_{month}.pdf"'})
 
 @app.api_route("/api/patient/download-slip",methods=["GET","POST"])
 @app.api_route("/patient/download-slip",methods=["GET","POST"])
@@ -593,9 +581,9 @@ async def patient_slip(mobile: Optional[str]="",token_no: Optional[Union[int,str
     city=patient.get("city",city); hosp=patient.get("hospital_name",hospital_name); docn=patient.get("doctor_name",doctor_name); h=await get_hospital(city,hosp); d=await get_doctor(city,hosp,docn); current=await queue_current(city,hosp,docn)
     buf=io.BytesIO(); pdf=SimpleDocTemplate(buf,pagesize=letter,rightMargin=36,leftMargin=36,topMargin=36,bottomMargin=36); styles=getSampleStyleSheet(); story=[]
     story += [Paragraph("OFFICIAL OPD PATIENT TOKEN SLIP",styles["Title"]),Spacer(1,10),Paragraph(f"TOKEN #{patient.get('token_no')}",styles["Heading1"]),Spacer(1,10)]
-    rows=[["Patient",xml_escape(str(patient.get("patient_name","")))],["Mobile",xml_escape(str(patient.get("mobile","")))],["Hospital",xml_escape(str(hosp))],["City",xml_escape(str(city).title())],["Doctor",xml_escape(str(docn))],["Speciality",xml_escape(str((d or {}).get("speciality","General Medicine")))],["Booking Date",str(patient.get("booking_date",""))],["Current Live",f"#{current}"],["Status",str(patient.get("status","Unpaid"))],["OPD Fee",f"Rs. {(d or {}).get('opd_fees',200)}"]]
+    rows=[["Patient",str(patient.get("patient_name",""))],["Mobile",str(patient.get("mobile",""))],["Hospital",str(hosp)],["City",str(city).title()],["Doctor",str(docn)],["Speciality",str((d or {}).get("speciality","General Medicine"))],["Booking Date",str(patient.get("booking_date",""))],["Current Live",f"#{current}"],["Status",str(patient.get("status","Unpaid"))],["OPD Fee",f"Rs. {(d or {}).get('opd_fees',200)}"]]
     table=Table(rows,colWidths=[120,390]); table.setStyle(TableStyle([("GRID",(0,0),(-1,-1),0.5,colors.grey),("FONTNAME",(0,0),(0,-1),"Helvetica-Bold"),("VALIGN",(0,0),(-1,-1),"TOP"),("FONTSIZE",(0,0),(-1,-1),9),("BACKGROUND",(0,0),(0,-1),colors.HexColor("#eaf0ff"))])); story.append(table); story.append(Spacer(1,15)); story.append(Paragraph("Please keep this slip ready when your paid token is called. Valid for today's OPD only.",styles["Normal"])); pdf.build(story); buf.seek(0)
-    return StreamingResponse(buf,media_type="application/pdf",headers={"Content-Disposition":f'attachment; filename="Token_Slip_{patient.get("token_no")}_{patient.get("booking_date",today_str())}.pdf"',"Cache-Control":"no-store","Content-Length":str(len(buf.getvalue()))})
+    return StreamingResponse(buf,media_type="application/pdf",headers={"Content-Disposition":f'attachment; filename="Token_Slip_{patient.get("token_no")}_{patient.get("booking_date",today_str())}.pdf"'})
 
 # ---------------- PRIVATE ADMIN ----------------
 @app.get("/api/admin/check")
