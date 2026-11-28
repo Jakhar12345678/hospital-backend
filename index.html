@@ -284,9 +284,12 @@
                     
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                         <div>
-                            <label class="block text-xs font-bold text-gray-500 mb-1">Select / Type City</label>
-                            <input list="cities-dl" id="sb_city" oninput="onCityChange(this.value)" placeholder="e.g. Jhunjhunu / Jaipur" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
-                            <datalist id="cities-dl"></datalist>
+                            <label class="block text-xs font-bold text-gray-500 mb-1">Select State</label>
+                            <select id="sb_state" onchange="onPatientStateChange(this.value)" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full"><option value="">-- Select State --</option><option>Andhra Pradesh</option><option>Arunachal Pradesh</option><option>Assam</option><option>Bihar</option><option>Chhattisgarh</option><option>Goa</option><option>Gujarat</option><option>Haryana</option><option>Himachal Pradesh</option><option>Jharkhand</option><option>Karnataka</option><option>Kerala</option><option>Madhya Pradesh</option><option>Maharashtra</option><option>Manipur</option><option>Meghalaya</option><option>Mizoram</option><option>Nagaland</option><option>Odisha</option><option>Punjab</option><option>Rajasthan</option><option>Sikkim</option><option>Tamil Nadu</option><option>Telangana</option><option>Tripura</option><option>Uttar Pradesh</option><option>Uttarakhand</option><option>West Bengal</option><option>Delhi</option><option>Jammu and Kashmir</option><option>Ladakh</option></select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1">Select City</label>
+                            <select id="sb_city" onchange="onCityChange(this.value)" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full"><option value="">-- Select State First --</option></select>
                         </div>
                         <div>
                             <label class="block text-xs font-bold text-gray-500 mb-1">Select Hospital</label>
@@ -525,11 +528,14 @@
                 <h2 class="text-blue-700 font-extrabold text-base mb-4 flex items-center">
                     <span class="mr-2">🎛️</span> Reception Command Authentication Deck
                 </h2>
-                <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+                <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-4 mb-4">
+                    <div>
+                        <label class="block text-xs font-bold text-gray-500 mb-1">Branch State</label>
+                        <select id="rec_state" onchange="onReceptionStateChange(this.value)" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full"><option value="">-- Select State --</option><option>Andhra Pradesh</option><option>Arunachal Pradesh</option><option>Assam</option><option>Bihar</option><option>Chhattisgarh</option><option>Goa</option><option>Gujarat</option><option>Haryana</option><option>Himachal Pradesh</option><option>Jharkhand</option><option>Karnataka</option><option>Kerala</option><option>Madhya Pradesh</option><option>Maharashtra</option><option>Manipur</option><option>Meghalaya</option><option>Mizoram</option><option>Nagaland</option><option>Odisha</option><option>Punjab</option><option>Rajasthan</option><option>Sikkim</option><option>Tamil Nadu</option><option>Telangana</option><option>Tripura</option><option>Uttar Pradesh</option><option>Uttarakhand</option><option>West Bengal</option><option>Delhi</option><option>Jammu and Kashmir</option><option>Ladakh</option></select>
+                    </div>
                     <div>
                         <label class="block text-xs font-bold text-gray-500 mb-1">Branch City</label>
-                        <input list="rec-cities-dl" id="rec_city" oninput="onReceptionCityChange(this.value)" placeholder="Type/Select City" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
-                        <datalist id="rec-cities-dl"></datalist>
+                        <select id="rec_city" onchange="onReceptionCityChange(this.value)" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full"><option value="">-- Select State First --</option></select>
                     </div>
                     <div>
                         <label class="block text-xs font-bold text-gray-500 mb-1">Hospital Block</label>
@@ -685,8 +691,13 @@
                     </h2>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1">Target State</label>
+                            <select id="h_state" onchange="onHospitalStateChange(this.value)" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full"><option value="">-- Select State --</option><option>Andhra Pradesh</option><option>Arunachal Pradesh</option><option>Assam</option><option>Bihar</option><option>Chhattisgarh</option><option>Goa</option><option>Gujarat</option><option>Haryana</option><option>Himachal Pradesh</option><option>Jharkhand</option><option>Karnataka</option><option>Kerala</option><option>Madhya Pradesh</option><option>Maharashtra</option><option>Manipur</option><option>Meghalaya</option><option>Mizoram</option><option>Nagaland</option><option>Odisha</option><option>Punjab</option><option>Rajasthan</option><option>Sikkim</option><option>Tamil Nadu</option><option>Telangana</option><option>Tripura</option><option>Uttar Pradesh</option><option>Uttarakhand</option><option>West Bengal</option><option>Delhi</option><option>Jammu and Kashmir</option><option>Ladakh</option></select>
+                        </div>
+                        <div>
                             <label class="block text-xs font-bold text-gray-500 mb-1">Target City</label>
-                            <input type="text" id="h_city" onchange="autoFillMapUrl()" placeholder="Target City Name (e.g. Jhunjhunu)" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
+                            <input list="h-cities-dl" id="h_city" onchange="autoFillMapUrl()" placeholder="Select/type city" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
+                            <datalist id="h-cities-dl"></datalist>
                         </div>
                         <div>
                             <label class="block text-xs font-bold text-gray-500 mb-1">Hospital Name</label>
@@ -728,6 +739,28 @@
                     <button onclick="registerHospital()" class="mt-2 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs uppercase px-5 py-3 rounded-lg tracking-wider shadow transition cursor-pointer">
                         Register Hospital Unit 🏢
                     </button>
+                </div>
+
+                <!-- HOSPITAL EDIT MANAGEMENT -->
+                <div class="bg-white p-6 rounded-xl border border-gray-200 shadow-sm space-y-4 lg:col-span-2">
+                    <h2 class="text-blue-700 font-extrabold text-base">✏️ Edit Existing Hospital Details</h2>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        <select id="hospital_edit_state" onchange="filterHospitalsForEdit()" class="bg-gray-50 border rounded-lg p-3 text-sm"><option value="">All States</option><option>Andhra Pradesh</option><option>Arunachal Pradesh</option><option>Assam</option><option>Bihar</option><option>Chhattisgarh</option><option>Goa</option><option>Gujarat</option><option>Haryana</option><option>Himachal Pradesh</option><option>Jharkhand</option><option>Karnataka</option><option>Kerala</option><option>Madhya Pradesh</option><option>Maharashtra</option><option>Manipur</option><option>Meghalaya</option><option>Mizoram</option><option>Nagaland</option><option>Odisha</option><option>Punjab</option><option>Rajasthan</option><option>Sikkim</option><option>Tamil Nadu</option><option>Telangana</option><option>Tripura</option><option>Uttar Pradesh</option><option>Uttarakhand</option><option>West Bengal</option><option>Delhi</option><option>Jammu and Kashmir</option><option>Ladakh</option></select>
+                        <select id="hospital_edit_city" onchange="filterHospitalsForEdit()" class="bg-gray-50 border rounded-lg p-3 text-sm"><option value="">All Cities</option></select>
+                        <select id="hospital_edit_select" onchange="loadHospitalForEdit(this.value)" class="bg-gray-50 border rounded-lg p-3 text-sm"><option value="">-- Select Hospital --</option></select>
+                    </div>
+                    <input type="hidden" id="edit_hospital_id">
+                    <div id="hospital-edit-fields" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <input id="edit_h_state" class="border rounded-lg p-3 text-sm" placeholder="State">
+                        <input id="edit_h_city" class="border rounded-lg p-3 text-sm" placeholder="City">
+                        <input id="edit_h_name" class="border rounded-lg p-3 text-sm" placeholder="Hospital name">
+                        <input id="edit_h_location" class="border rounded-lg p-3 text-sm" placeholder="Full address">
+                        <input id="edit_h_mobile" class="border rounded-lg p-3 text-sm" placeholder="Contact mobile">
+                        <input id="edit_h_map" class="border rounded-lg p-3 text-sm" placeholder="Google Maps URL">
+                        <input id="edit_h_password" type="password" class="border rounded-lg p-3 text-sm sm:col-span-2" placeholder="New password (leave blank to keep current)">
+                        <div class="flex gap-4 sm:col-span-2"><label><input type="checkbox" id="edit_h_rghs"> RGHS</label><label><input type="checkbox" id="edit_h_pmjay"> PMJAY</label></div>
+                    </div>
+                    <button onclick="saveHospitalEdit()" id="save-hospital-edit" class="hidden bg-emerald-600 text-white rounded-lg px-4 py-3 text-sm font-bold">Save Hospital Changes</button>
                 </div>
 
                 <!-- DOCTOR MATRIX MANAGEMENT -->
@@ -866,7 +899,7 @@
             const method = (options.method || 'GET').toUpperCase();
             // Render cold-starts can take a little time. Retry GETs more aggressively,
             // while never duplicating a POST/PUT/DELETE more than once.
-            const maxAttempts = (method === 'GET' || method === 'HEAD') ? 4 : 1;
+            const maxAttempts = method === 'GET' ? 4 : 2;
             let lastErr = null;
             for (let attempt = 1; attempt <= maxAttempts; attempt++) {
                 const controller = new AbortController();
@@ -1065,6 +1098,50 @@
         }
 
         let bootstrapCache = null;
+        const CITY_STATE_LOOKUP = {
+            "jaipur":"Rajasthan","jhunjhunu":"Rajasthan","jodhpur":"Rajasthan","udaipur":"Rajasthan","kota":"Rajasthan","ajmer":"Rajasthan","bikaner":"Rajasthan","alwar":"Rajasthan",
+            "lucknow":"Uttar Pradesh","kanpur":"Uttar Pradesh","varanasi":"Uttar Pradesh","agra":"Uttar Pradesh","prayagraj":"Uttar Pradesh","ghaziabad":"Uttar Pradesh","noida":"Uttar Pradesh","gorakhpur":"Uttar Pradesh",
+            "delhi":"Delhi","new delhi":"Delhi","gurugram":"Haryana","gurgaon":"Haryana","faridabad":"Haryana","chandigarh":"Punjab",
+            "mumbai":"Maharashtra","pune":"Maharashtra","nagpur":"Maharashtra","nashik":"Maharashtra","thane":"Maharashtra",
+            "ahmedabad":"Gujarat","surat":"Gujarat","vadodara":"Gujarat","rajkot":"Gujarat",
+            "bhopal":"Madhya Pradesh","indore":"Madhya Pradesh","gwalior":"Madhya Pradesh","jabalpur":"Madhya Pradesh",
+            "bengaluru":"Karnataka","bangalore":"Karnataka","mysuru":"Karnataka","hubli":"Karnataka",
+            "chennai":"Tamil Nadu","coimbatore":"Tamil Nadu","madurai":"Tamil Nadu","hyderabad":"Telangana","warangal":"Telangana",
+            "kolkata":"West Bengal","howrah":"West Bengal","patna":"Bihar","ranchi":"Jharkhand","raipur":"Chhattisgarh",
+            "bhubaneswar":"Odisha","cuttack":"Odisha","guwahati":"Assam","dehradun":"Uttarakhand","shimla":"Himachal Pradesh",
+            "amritsar":"Punjab","ludhiana":"Punjab","jalandhar":"Punjab","kochi":"Kerala","thiruvananthapuram":"Kerala","visakhapatnam":"Andhra Pradesh","vijayawada":"Andhra Pradesh"
+        };
+        function stateForHospital(h) { return h.state || CITY_STATE_LOOKUP[String(h.city||"").toLowerCase()] || ""; }
+        async function getHospitalRecords() {
+            try { const r=await apiFetch('/meta/hospitals/all'); if(r.ok) return await r.json(); } catch(e){}
+            return bootstrapCache?.hospitals || [];
+        }
+        function citiesInState(state, hospitals) {
+            return [...new Set((hospitals||[]).filter(h=>stateForHospital(h)===state).map(h=>h.city).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+        }
+        async function fillCitySelect(id, state, placeholder, hospitals=null) {
+            const list=hospitals || await getHospitalRecords();
+            const el=document.getElementById(id); if(!el) return;
+            el.innerHTML=`<option value="">${placeholder}</option>`;
+            citiesInState(state,list).forEach(c=>el.insertAdjacentHTML('beforeend',`<option value="${c}">${c}</option>`));
+        }
+        async function onPatientStateChange(state) {
+            await fillCitySelect('sb_city',state,'-- Select City --');
+            document.getElementById('sb_hospital').innerHTML='<option value="">-- Choose Hospital --</option>';
+            document.getElementById('sb_doctor').innerHTML='<option value="">-- Choose Doctor --</option>';
+        }
+        async function onReceptionStateChange(state) {
+            await fillCitySelect('rec_city',state,'-- Select City --');
+            document.getElementById('rec_hospital').innerHTML='<option value="">-- Choose Hospital --</option>';
+            document.getElementById('rec_doctor').innerHTML='<option value="">-- Choose Doctor --</option>';
+        }
+        async function onHospitalStateChange(state) {
+            const hospitals=await getHospitalRecords();
+            const dl=document.getElementById('h-cities-dl'); dl.innerHTML='';
+            citiesInState(state,hospitals).forEach(c=>dl.insertAdjacentHTML('beforeend',`<option value="${c}">`));
+            document.getElementById('h_city').value='';
+        }
+
         function renderBootstrapLists(data) {
             const cities = data?.cities || [];
             const dl = document.getElementById('cities-dl');
@@ -1085,12 +1162,14 @@
                 bootstrapCache = await res.json();
                 try { sessionStorage.setItem('hospital_token_bootstrap', JSON.stringify(bootstrapCache)); } catch (_) {}
                 renderBootstrapLists(bootstrapCache);
+                loadHospitalEditList();
             } catch(e) {
                 console.error("Bootstrap failed, trying cities endpoint:", e);
                 try {
                     const res = await apiFetch('/meta/cities');
                     const cities = await res.json();
                     renderBootstrapLists({cities, hospitals: bootstrapCache?.hospitals || [], doctors: bootstrapCache?.doctors || []});
+                    loadHospitalEditList();
                 } catch(err) { console.error(err); }
             }
         }
@@ -1226,6 +1305,7 @@
 
         async function registerHospital() {
             const payload = {
+                state: document.getElementById('h_state').value,
                 city: document.getElementById('h_city').value,
                 name: document.getElementById('h_name').value,
                 location: document.getElementById('h_location').value,
@@ -1255,6 +1335,66 @@
             } else { 
                 showPopup(data.detail || "Failed to register hospital.", true); 
             }
+        }
+
+        let hospitalsForEditCache = [];
+        async function loadHospitalEditList() {
+            hospitalsForEditCache = await getHospitalRecords();
+            const states = [...new Set(hospitalsForEditCache.map(stateForHospital).filter(Boolean))].sort();
+            const stateSel=document.getElementById('hospital_edit_state');
+            const current=stateSel.value;
+            stateSel.innerHTML='<option value="">All States</option>'+states.map(s=>`<option value="${s}">${s}</option>`).join('');
+            if(states.includes(current)) stateSel.value=current;
+            filterHospitalsForEdit();
+        }
+        function filterHospitalsForEdit() {
+            const state=document.getElementById('hospital_edit_state').value;
+            const citySel=document.getElementById('hospital_edit_city');
+            const cities=[...new Set(hospitalsForEditCache.filter(h=>!state||stateForHospital(h)===state).map(h=>h.city).filter(Boolean))].sort();
+            const priorCity=citySel.value;
+            citySel.innerHTML='<option value="">All Cities</option>'+cities.map(c=>`<option value="${c}">${c}</option>`).join('');
+            if(cities.includes(priorCity)) citySel.value=priorCity;
+            const city=citySel.value;
+            const list=hospitalsForEditCache.filter(h=>(!state||stateForHospital(h)===state)&&(!city||h.city===city));
+            const sel=document.getElementById('hospital_edit_select');
+            sel.innerHTML='<option value="">-- Select Hospital --</option>'+list.map(h=>`<option value="${h.id||h._id}">${h.name} (${h.city})</option>`).join('');
+        }
+        function loadHospitalForEdit(id) {
+            const h=hospitalsForEditCache.find(x=>String(x.id||x._id)===String(id));
+            const box=document.getElementById('hospital-edit-fields');
+            const save=document.getElementById('save-hospital-edit');
+            if(!h){box.classList.add('hidden');save.classList.add('hidden');return;}
+            document.getElementById('edit_hospital_id').value=id;
+            document.getElementById('edit_h_state').value=stateForHospital(h);
+            document.getElementById('edit_h_city').value=h.city||'';
+            document.getElementById('edit_h_name').value=h.name||'';
+            document.getElementById('edit_h_location').value=h.location||'';
+            document.getElementById('edit_h_mobile').value=h.mobile||'';
+            document.getElementById('edit_h_map').value=h.map_url||'';
+            document.getElementById('edit_h_password').value='';
+            document.getElementById('edit_h_rghs').checked=!!(h.rghs||h.schemes?.rghs);
+            document.getElementById('edit_h_pmjay').checked=!!(h.pmjay||h.schemes?.pmjay);
+            box.classList.remove('hidden');save.classList.remove('hidden');
+        }
+        async function saveHospitalEdit() {
+            const id=document.getElementById('edit_hospital_id').value;
+            const payload={
+                state:document.getElementById('edit_h_state').value,
+                city:document.getElementById('edit_h_city').value,
+                name:document.getElementById('edit_h_name').value.trim(),
+                location:document.getElementById('edit_h_location').value.trim(),
+                map_url:document.getElementById('edit_h_map').value.trim(),
+                mobile:document.getElementById('edit_h_mobile').value.trim(),
+                password:document.getElementById('edit_h_password').value,
+                rghs:document.getElementById('edit_h_rghs').checked,
+                pmjay:document.getElementById('edit_h_pmjay').checked
+            };
+            if(!payload.state||!payload.city||!payload.name||!payload.mobile) return showPopup('State, City, Hospital name and mobile are required.',true);
+            const res=await apiFetch(`/hospital/update/${encodeURIComponent(id)}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+            const data=await res.json().catch(()=>({}));
+            if(!res.ok) return showPopup(data.detail||'Hospital update failed',true);
+            showPopup('Hospital details updated successfully.');
+            bootstrapCache=null;loadGlobalCities();loadHospitalEditList();
         }
 
         async function addDoctor() {
@@ -1381,19 +1521,6 @@
             document.getElementById('doc_fees').value = "200";
             document.getElementById('add-doc-submit-btn').innerText = "Save Doctor Profile";
             document.getElementById('cancel-doc-edit-btn').classList.add('hidden');
-        }
-
-        function clientBookingWindowOpen(doc) {
-            if (!doc || !doc.opd_timing) return true; // backend remains the final authority
-            const day = ['sunday','monday','tuesday','wednesday','thursday','friday','saturday'][new Date().getDay()];
-            const raw = String(doc.opd_timing[day] || 'Closed').trim().toUpperCase().replace(/[–—]/g,'-');
-            if (!raw || /^(CLOSED|OFF|HOLIDAY|N\/A|NA)$/.test(raw)) return false;
-            const m = raw.match(/(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?\s*-\s*(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?/);
-            if (!m) return true;
-            let h1=+m[1], mi1=+(m[2]||0), ap1=m[3]||m[6]||'AM', h2=+m[4], mi2=+(m[5]||0), ap2=m[6]||ap1;
-            const mins=(h,mi,ap)=>{if(h===12)h=0;if(ap==='PM')h+=12;return h*60+mi};
-            const now=new Date(); const cur=now.getHours()*60+now.getMinutes();
-            return cur>=mins(h1,mi1,ap1) && cur<mins(h2,mi2,ap2);
         }
 
         async function bookAppointment() {
@@ -1701,10 +1828,7 @@
             }
         }
 
-        let receptionActionBusy = false;
         async function triggerReceptionAction(action, targetToken = null) {
-            if (receptionActionBusy) return showPopup('Please wait for the previous reception action to finish.', true);
-            receptionActionBusy = true;
             const city = document.getElementById('rec_city').value.trim();
             const hosp = document.getElementById('rec_hospital').value.trim();
             const doc = document.getElementById('rec_doctor').value.trim();
@@ -1717,13 +1841,11 @@
                 });
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok) throw new Error(data.detail || `Action failed (${res.status})`);
-                showPopup(data.message || "Action completed successfully!", action === 'next' && !data.called_token);
+                showPopup(data.message || "Action completed successfully!");
                 await loadReceptionPanel(true);
             } catch (err) {
                 console.error("Reception action error:", err);
                 showPopup(err.message || "Reception action failed.", true);
-            } finally {
-                receptionActionBusy = false;
             }
         }
 
