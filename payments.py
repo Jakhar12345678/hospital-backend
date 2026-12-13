@@ -1,9 +1,28 @@
-"""Test-mode payment links. No production credentials or automatic settlement."""
-import os, hmac, hashlib, json, uuid, datetime
+"""Zivo Route orders and signed payment notifications."""
+import os, hmac, hashlib, json, uuid, datetime, re
 from decimal import Decimal, ROUND_CEILING
 import httpx
 from fastapi import HTTPException, Request
 
+
+def check_open(doctor,india_now):
+    import re
+    timing = str((doctor.get('opd_timing') or {}).get(india_now().strftime('%A').lower(),'Closed'))
+    end = re.split(r'\s*[-–—]\s*',timing)[-1].strip().upper()
+    closing = None
+    for fmt in ('%I:%M %p','%I %p','%H:%M','%I:%M%p'):
+        try:
+            closing = datetime.datetime.strptime(end,fmt).time(); break
+        except ValueError: pass
+    if closing is None or india_now().time() >= closing or doctor.get('is_available') is False:
+        raise HTTPException(400,'OPD booking closed')
+
+
+def quote(intent):
+    fee = intent["hospital_fee"]
+    platform = intent["zivo_fee"]
+    total = intent["amount"]
+    return {"reference":intent["_id"],"order_id":intent["order_id"],"key_id":os.getenv("RAZORPAY_KEY_ID"),"hospital_fee":fee,"zivo_fee":platform,"gateway_fee":total-fee-platform,"total":total}
 
 def install(app, db, today, daily_key, india_now):
     async def gateway(method, path, data=None):
@@ -11,11 +30,53 @@ def install(app, db, today, daily_key, india_now):
         secret = os.getenv('RAZORPAY_KEY_SECRET', '')
         if not key or not secret:
             raise HTTPException(503, 'Configure Razorpay credentials')
-        async with httpx.AsyncClient(timeout=20, auth=(key, secret)) as c:
-            r = await c.request(method, 'https://api.razorpay.com/v1/' + path, json=data)
-        if r.status_code >= 400:
-            raise HTTPException(502, 'Payment gateway request failed; check dashboard before retrying')
-        return r.json()
+        try:
+            async with httpx.AsyncClient(timeout=20, auth=(key, secret)) as c:
+                response = await c.request(method, 'https://api.razorpay.com/v1/' + path, json=data)
+            if method == "POST" and path == "orders" and response.status_code in (400,401,403,422):
+                raise HTTPException(422,"Provider rejected order creation")
+            if not 200 <= response.status_code < 300:
+                raise HTTPException(503,"Payment provider temporarily unavailable")
+            result=response.json()
+            if not isinstance(result,dict): raise ValueError
+            return result
+        except (httpx.HTTPError,ValueError):
+            raise HTTPException(503,"Payment provider outcome unavailable") from None
+
+    async def recover_mapping(order_id,reference=None):
+        if not re.fullmatch(r"order_[A-Za-z0-9_]+",order_id):
+            raise HTTPException(400,"Invalid order identifier")
+        order=await gateway("GET","orders/"+order_id+"/?expand[]=transfers")
+        receipt=order.get("receipt")
+        if order.get("id")!=order_id:
+            raise HTTPException(503,"Order lookup incomplete")
+        if reference and receipt!=reference: raise HTTPException(409,"Order receipt mismatch")
+        if not isinstance(receipt,str): return None
+        intent=await db.payment_intents.find_one({"_id":receipt})
+        if not intent or not intent.get("booking_slot"): return None
+        transfers=(order.get("transfers") or {}).get("items") or []
+        matching=[t for t in transfers if t.get("recipient")==intent["linked_account_id"] and t.get("currency")=="INR" and t.get("amount")==intent["hospital_fee"]]
+        if order.get("currency")!="INR" or order.get("amount")!=intent["amount"] or len(transfers)!=1 or len(matching)!=1:
+            raise HTTPException(503,"Order details await reconciliation")
+        await db.payment_intents.update_one({"_id":receipt,"order_id":{"$exists":False},"state":{"$in":["creating","order_unknown"]}},{"$set":{"order_id":order_id,"state":"pending","settlement_status":"pending"}})
+        saved=await db.payment_intents.find_one({"_id":receipt,"order_id":order_id})
+        if not saved: raise HTTPException(503,"Order mapping awaits reconciliation")
+        return saved
+
+    @app.get("/api/admin/payment-reviews")
+    async def payment_reviews(request:Request):
+        from main import admin_auth
+        admin_auth(request)
+        return await db.payment_intents.find({"state":{"$in":["creating","order_unknown","review"]}},{"state":1,"date":1,"amount":1,"order_id":1,"payment_id":1,"review_reason":1}).to_list(None)
+
+    @app.post("/api/admin/payment-reviews/{reference}/reconcile")
+    async def reconcile(reference:str,request:Request):
+        from main import admin_auth
+        admin_auth(request)
+        body=await request.json()
+        result=await recover_mapping(str(body.get("order_id","")),reference)
+        if not result: raise HTTPException(404,"Matching checkout unavailable")
+        return {"state":result["state"]}
 
     @app.post('/api/v2/payment/start')
     async def start(request: Request):
@@ -24,37 +85,59 @@ def install(app, db, today, daily_key, india_now):
         p = {k:p.get(k,'') for k in fields}
         if not all(isinstance(p[k],str) and p[k].strip() for k in fields[:5]):
             raise HTTPException(400,'Missing booking details')
-        p['city'] = p['city'].strip().lower()
+        for field in fields[:5]: p[field]=p[field].strip()
+        p['city'] = p['city'].lower()
         q = {k:p[k] for k in ('city','hospital_name','doctor_name','mobile')}
         q['booking_date'] = today()
         if await db.appointments.find_one(q):
             raise HTTPException(409,'Booking already exists')
-        hospital = await db.hospitals.find_one({'city':p['city'],'name':p['hospital_name'],'approval_status':{'$nin':['pending','rejected']}})
+        def match(value): return {'$regex':'^'+re.escape(value)+'$','$options':'i'}
+        hospital = await db.hospitals.find_one({'city':match(p['city']),'name':match(p['hospital_name']),'approval_status':{'$nin':['pending','rejected','suspended']}})
         if not hospital or not hospital.get('linked_account_id'): raise HTTPException(409,'Hospital payment account not ready')
-        doctor = await db.doctors.find_one({'city':p['city'],'hospital_name':p['hospital_name'],'name':p['doctor_name']})
-        if not doctor or 'opd_fees' not in doctor:
+        if await activation(db,hospital) != "activated":
+            raise HTTPException(409,"Hospital payment account activation pending")
+        doctor = await db.doctors.find_one({'city':match(p['city']),'hospital_name':match(p['hospital_name']),'name':match(p['doctor_name'])})
+        if doctor:
+            p.update(hospital_name=hospital['name'],doctor_name=doctor['name'])
+            q.update(hospital_name=hospital['name'],doctor_name=doctor['name'])
+        if not doctor or doctor.get('opd_fees') is None:
             raise HTTPException(400,'Doctor fee must be configured')
-        import re
-        timing = str((doctor.get('opd_timing') or {}).get(india_now().strftime('%A').lower(),'Closed'))
-        end = re.split(r'\s*[-–—]\s*',timing)[-1].strip().upper()
-        closing = None
-        for fmt in ('%I:%M %p','%I %p','%H:%M','%I:%M%p'):
-            try:
-                closing = datetime.datetime.strptime(end,fmt).time(); break
-            except ValueError: pass
-        if closing is None or india_now().time() >= closing or doctor.get('is_available') is False:
-            raise HTTPException(400,'OPD booking closed')
+        check_open(doctor,india_now)
         fee = int(Decimal(str(doctor['opd_fees']))*100)
-        platform = int(os.getenv('ZIVO_FEE_PAISE','0'))
+        settings = await db.settings.find_one({'_id':'checkout'}) or {}
+        platform = int(settings.get('zivo_fee',os.getenv('ZIVO_FEE_PAISE','0')))
         rate = Decimal(os.getenv('ZIVO_GATEWAY_RATE','0'))
         if fee <= 0 or platform < 0 or not 0 <= rate < 1:
             raise HTTPException(400,'Invalid fee configuration')
         total = int((Decimal(fee+platform)/(1-rate)).to_integral_value(rounding=ROUND_CEILING))
+        from pymongo.errors import DuplicateKeyError
+        key = os.getenv("RAZORPAY_KEY_SECRET")
+        if not key or not os.getenv("RAZORPAY_KEY_ID"): raise HTTPException(503,"Configure Razorpay credentials")
+        # A unique booking slot and an independent opaque public reference.
+        slot = hashlib.sha256(json.dumps(q,sort_keys=True).encode()).hexdigest()
+        retry_key = request.headers.get("Idempotency-Key","")[:128]
         ref = uuid.uuid4().hex
-        await db.payment_intents.insert_one({'_id':ref,'patient':p,'date':today(),'amount':total,'hospital_fee':fee,'zivo_fee':platform,'state':'creating','linked_account_id':hospital['linked_account_id']})
-        link = await gateway('POST','payment_links',{'amount':total,'currency':'INR','accept_partial':False,'reference_id':ref,'description':'Zivo OPD booking','notify':{'sms':False,'email':False}})
-        await db.payment_intents.update_one({'_id':ref},{'$set':{'link_id':link['id'],'state':'pending'}})
-        return {'reference':ref,'url':link['short_url'],'hospital_fee':fee,'zivo_fee':platform,'gateway_fee':total-fee-platform,'total':total}
+        await db.payment_intents.create_index("booking_slot",unique=True,sparse=True)
+        try:
+            await db.payment_intents.insert_one({"_id":ref,"booking_slot":slot,"retry_key":retry_key,"patient":p,"date":q["booking_date"],"amount":total,"hospital_fee":fee,"zivo_fee":platform,"state":"creating","linked_account_id":hospital["linked_account_id"]})
+        except DuplicateKeyError:
+            prior = await db.payment_intents.find_one({"booking_slot":slot})
+            if not prior or not retry_key or not hmac.compare_digest(retry_key,prior.get("retry_key","")) or not prior.get("order_id"):
+                raise HTTPException(409,"Checkout already started for this booking")
+            return quote(prior)
+        unmapped={"_id":ref,"state":"creating","order_id":{"$exists":False}}
+        try:
+            order=await gateway("POST","orders",{"amount":total,"currency":"INR","receipt":ref,"partial_payment":False,"transfers":[{"account":hospital["linked_account_id"],"amount":fee,"currency":"INR"}]})
+            if not isinstance(order.get("id"),str) or not order["id"].startswith("order_"):
+                raise HTTPException(503,"Order creation outcome unavailable")
+        except HTTPException as exc:
+            if exc.status_code==422:
+                await db.payment_intents.update_one(unmapped,{"$set":{"state":"order_rejected"},"$unset":{"booking_slot":""}})
+                raise
+            await db.payment_intents.update_one(unmapped,{"$set":{"state":"order_unknown","review_reason":"order_creation_uncertain"}})
+            raise HTTPException(503,"Checkout awaits provider reconciliation") from None
+        await db.payment_intents.update_one(unmapped,{"$set":{"order_id":order["id"],"state":"pending","settlement_status":"pending"}})
+        return quote({"_id":ref,"order_id":order["id"],"hospital_fee":fee,"zivo_fee":platform,"amount":total})
 
     @app.post('/api/v2/payment/webhook')
     async def webhook(request: Request):
@@ -63,22 +146,32 @@ def install(app, db, today, daily_key, india_now):
         if not secret or not hmac.compare_digest(hmac.new(secret.encode(),raw,hashlib.sha256).hexdigest(),sig):
             raise HTTPException(401,'Invalid webhook signature')
         event = json.loads(raw)
-        if event.get('event') != 'payment_link.paid': return {'ok':True}
-        link = event['payload']['payment_link']['entity']; payment = event['payload']['payment']['entity']
-        intent = await db.payment_intents.find_one({'_id':link.get('reference_id'),'link_id':link['id']})
-        if not intent: raise HTTPException(409,'Unknown payment link')
-        verified = await gateway('GET','payments/'+payment['id'])
-        if verified.get('status') != 'captured' or verified.get('amount') != intent['amount'] or verified.get('currency') != 'INR':
-            raise HTTPException(409,'Payment not verified')
+        kind = event.get("event")
+        if kind not in ("payment.captured","payment.failed"):
+            return {"ok":True}
+        payment = event["payload"]["payment"]["entity"]
+        if not payment.get("order_id"): return {"ok":True}
+        intent = await db.payment_intents.find_one({"order_id":payment["order_id"]})
+        if not intent:
+            intent=await recover_mapping(payment["order_id"])
+            if not intent: return {"ok":True}
+        if kind == "payment.failed":
+            await db.payment_intents.update_one({"_id":intent["_id"],"state":"pending"},{"$set":{"state":"failed"}})
+            return {"ok":True}
+        verified = await gateway("GET","payments/"+payment["id"])
+        expected = {"id":payment["id"],"order_id":intent["order_id"],"status":"captured","amount":intent["amount"],"currency":"INR"}
+        if any(entity.get(k)!=v for entity in (verified,payment) for k,v in expected.items()):
+            raise HTTPException(409,"Payment verification mismatch")
         async def commit(session):
             fresh = await db.payment_intents.find_one({'_id':intent['_id']},session=session)
             if fresh['state'] in ('confirmed','review'): return
             p = dict(fresh['patient']); q = {k:p[k] for k in ('city','hospital_name','doctor_name','mobile')}; q['booking_date']=fresh['date']
-            if fresh['date'] != today() or await db.appointments.find_one(q,session=session):
-                await db.payment_intents.update_one({'_id':fresh['_id']},{'$set':{'state':'review','payment_id':payment['id']}},session=session); return
+            late=fresh['date'] != today()
+            if late or await db.appointments.find_one(q,session=session):
+                await db.payment_intents.update_one({'_id':fresh['_id']},{'$set':{'state':'review','review_reason':'capture_after_booking_day' if late else 'existing_booking','payment_id':payment['id']}},session=session); return
             key = daily_key(p['city'],p['hospital_name'],p['doctor_name'])
             counter = await db.counters.find_one_and_update({'id':key},{'$inc':{'seq':1}},upsert=True,return_document=True,session=session)
-            p.update(status='Paid',token_no=counter['seq'],booking_date=fresh['date'],month_year=fresh['date'][:7],created_at=india_now().isoformat(),payment_id=payment['id'])
+            p.update(opd_fees=fresh['hospital_fee']/100,status='Paid',token_no=counter['seq'],booking_date=fresh['date'],month_year=fresh['date'][:7],created_at=india_now().isoformat(),payment_id=payment['id'])
             await db.appointments.insert_one(p,session=session)
             await db.payment_intents.update_one({'_id':fresh['_id']},{'$set':{'state':'confirmed','token_no':p['token_no'],'payment_id':payment['id']}},session=session)
         async with await db.client.start_session() as session:
@@ -89,19 +182,120 @@ def install(app, db, today, daily_key, india_now):
     async def status(reference: str):
         p = await db.payment_intents.find_one({'_id':reference})
         if not p: raise HTTPException(404,'Unknown payment')
-        return {'state':p['state'],'token_no':p.get('token_no')}
+        if p["state"]=="confirmed" and p.get("settlement_status")!="settled" and p.get("order_id"):
+            try:
+                order = await gateway("GET","orders/"+p["order_id"]+"/?expand[]=transfers")
+                transfers = order.get("transfers") or {}
+                for transfer in transfers.get("items",[]):
+                    if transfer.get("recipient")==p["linked_account_id"] and transfer.get("amount")==p["hospital_fee"] and transfer.get("currency")=="INR":
+                        p["settlement_status"] = transfer.get("settlement_status") or "pending"
+                        await db.payment_intents.update_one({"_id":reference},{"$set":{"settlement_status":p["settlement_status"],"transfer_id":transfer["id"]}})
+                        break
+            except (HTTPException,httpx.HTTPError):
+                pass
+        ticket = None
+        if p['state']=='confirmed':
+            ticket=await db.appointments.find_one({'payment_id':p['payment_id']})
+            if ticket:
+                ticket['apt_id']=str(ticket.pop('_id'))
+                key=daily_key(ticket['city'],ticket['hospital_name'],ticket['doctor_name'])
+                active=await db.active_tokens.find_one({'id':key}) or {}
+                ticket['live_ongoing']=active.get('current',0)
+                queue={k:ticket[k] for k in ('city','hospital_name','doctor_name','booking_date')}
+                queue.update(status='Paid',token_no={'$gt':ticket['live_ongoing'],'$lt':ticket['token_no']})
+                doctor=await db.doctors.find_one({'city':ticket['city'],'hospital_name':ticket['hospital_name'],'name':ticket['doctor_name']}) or {}
+                ticket['wait_time_mins']=await db.appointments.count_documents(queue)*int(doctor.get('avg_time_per_patient',5))
+                ticket['doctor_available']=doctor.get('is_available',True)
+        return {'ticket':ticket,'state':p['state'],'token_no':p.get('token_no'),'settlement_status':p.get('settlement_status','unknown')}
 
 
-async def onboard(h,bank):
-    key=os.getenv('RAZORPAY_KEY_ID',''); secret=os.getenv('RAZORPAY_KEY_SECRET','')
-    if not key or not secret: raise HTTPException(503,'Razorpay credentials missing')
-    async with httpx.AsyncClient(timeout=25,auth=(key,secret)) as c:
-        r=await c.post('https://api.razorpay.com/v2/accounts',json={'type':'route','email':h['email'],'phone':h['mobile'],'legal_business_name':h['name'],'contact_name':h['contact_name']})
-        if r.status_code>=400: raise HTTPException(502,'Razorpay onboarding rejected; additional business/KYC fields may be required')
-        account=r.json()['id']
-        r=await c.post(f'https://api.razorpay.com/v2/accounts/{account}/products',json={'product_name':'route','tnc_accepted':True})
-        if r.status_code>=400: raise HTTPException(502,'Route product activation requires review in Razorpay dashboard')
-        product=r.json()['id']
-        r=await c.patch(f'https://api.razorpay.com/v2/accounts/{account}/products/{product}',json={'settlements':{'account_number':bank['bank_account'],'ifsc_code':bank['bank_ifsc'],'beneficiary_name':bank['bank_holder']}})
-        if r.status_code>=400: raise HTTPException(502,'Bank verification requires review in Razorpay dashboard')
-        return account
+async def route_request(method, path, payload=None):
+    key = os.getenv("RAZORPAY_KEY_ID")
+    secret = os.getenv("RAZORPAY_KEY_SECRET")
+    if not key or not secret:
+        raise HTTPException(503,"Route credentials missing")
+    try:
+        async with httpx.AsyncClient(timeout=20,auth=(key,secret)) as client:
+            response = await client.request(method,"https://api.razorpay.com/v2/"+path,json=payload)
+            response.raise_for_status()
+            return response.json()
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code < 500:
+            raise HTTPException(422,"Route details require review") from None
+        raise HTTPException(502,"Provider outcome unknown") from None
+    except (httpx.RequestError,ValueError):
+        raise HTTPException(502,"Provider outcome unknown") from None
+
+async def activation(db,hospital):
+    account = hospital.get("linked_account_id")
+    product = hospital.get("product_id")
+    if not account or not product:
+        return "incomplete"
+    result = await route_request("GET",f"accounts/{account}/products/{product}")
+    state = result.get("activation_status","unknown")
+    await db.hospitals.update_one({"_id":hospital["_id"]},{"$set":{"route_status":state}})
+    return state
+
+def validate_kyc(h):
+    business = h.get("business_type")
+    company = {"partnership","public_limited","private_limited","llp","trust","ngo","society","educational_institutes"}
+    if business in company:
+        required = {"business_pan","gst"}
+    elif business in ("individual","not_yet_registered"):
+        required = {"owner_pan"}
+    elif business == "proprietorship":
+        required = set()
+    else:
+        raise HTTPException(400,"Select a supported business type")
+    if any(not h.get(key) for key in required):
+        raise HTTPException(400,"Provide the required tax details for this business type")
+    for key in {"business_pan","gst","owner_pan"} - required:
+        h.pop(key,None)
+
+async def resume_route(db, hospital_id):
+    now = datetime.datetime.now(datetime.timezone.utc)
+    lease = uuid.uuid4().hex
+    h = await db.hospitals.find_one_and_update(
+        {"_id":hospital_id,"$or":[{"route_lock":{"$exists":False}},{"route_until":{"$lt":now}}]},
+        {"$set":{"route_lock":lease,"route_until":now+datetime.timedelta(minutes=3)}},return_document=True)
+    if not h: return "processing"
+    selector = {"_id":hospital_id,"route_lock":lease}
+    async def checkpoint(field,value):
+        await db.hospitals.update_one(selector,{"$set":{field:value}})
+        h[field] = value
+    async def create_checkpoint(field,path,data):
+        # Persist the outstanding request before sending a non-idempotent create.
+        await checkpoint("route_inflight",field)
+        try:
+            result = await route_request("POST",path,data)
+            value = result["id"]
+        except HTTPException as error:
+            if error.status_code in (422,503):
+                await db.hospitals.update_one(selector,{"$unset":{"route_inflight":""}})
+            raise
+        await db.hospitals.update_one(selector,{"$set":{field:value},"$unset":{"route_inflight":""}})
+        h[field] = value
+        return value
+    try:
+        if h.get("route_inflight"):
+            await checkpoint("route_status","provider_reconciliation_required")
+            return "provider_reconciliation_required"
+        if not h.get("route_consent"): return "consent_required"
+        account = h.get("linked_account_id")
+        if not account:
+            address = {"street1":h["location"],"city":h["city"],"state":h["state"],"postal_code":h["postal_code"],"country":"IN"}
+            account = await create_checkpoint("linked_account_id","accounts",{**({"legal_info":{"pan":h["business_pan"],"gst":h["gst"]}} if h.get("business_pan") else {}),"type":"route","reference_id":str(hospital_id),"email":h["email"],"phone":h["mobile"],"legal_business_name":h["name"],"contact_name":h["contact_name"],"business_type":h["business_type"],"profile":{"category":"healthcare","subcategory":"clinic","addresses":{"registered":address}}})
+        base = "accounts/"+account
+        if not h.get("stakeholder_id"):
+            await create_checkpoint("stakeholder_id",base+"/stakeholders",{"name":h["contact_name"],"email":h["email"],**({"kyc":{"pan":h["owner_pan"]}} if h.get("owner_pan") else {})})
+        if not h.get("product_id"):
+            await create_checkpoint("product_id",base+"/products",{"product_name":"route","tnc_accepted":True})
+        if not h.get("bank_submitted"):
+            await route_request("PATCH",base+"/products/"+h["product_id"],{"settlements":{"account_number":h["bank_account"],"ifsc_code":h["bank_ifsc"],"beneficiary_name":h["bank_holder"]},"tnc_accepted":True})
+            await db.hospitals.update_one(selector,{"$set":{"bank_submitted":True},"$unset":{"bank_account":"","bank_holder":"","bank_ifsc":"","business_pan":"","gst":"","owner_pan":""}})
+        return await activation(db,h)
+    except (HTTPException,KeyError):
+        await checkpoint("route_status","requires_review")
+        return "requires_review"
+    finally:
+        await db.hospitals.update_one(selector,{"$unset":{"route_lock":"","route_until":""}})
