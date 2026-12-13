@@ -108,7 +108,13 @@
                 border: 2px solid #000;
             }
         }
-    </style>
+    
+        body {background:linear-gradient(135deg,#eef5ff,#f4faf9);font-family:system-ui,sans-serif}
+        header {background:linear-gradient(110deg,#102a56,#124e70)!important}
+        main .bg-white {border-radius:18px;box-shadow:0 8px 24px #12345a0b}
+        input,select {min-height:44px} button {min-height:40px}
+        button:focus-visible,a:focus-visible {outline:3px solid #0d9488;outline-offset:3px}
+        </style>
 </head>
 <body class="text-gray-800 font-sans antialiased">
 
@@ -244,10 +250,10 @@
     <header class="bg-blue-900 text-white px-6 py-4 flex flex-col sm:flex-row items-center justify-between shadow-md sticky top-0 z-50 gap-3">
         <div class="flex items-center space-x-3">
             <span class="text-xl font-black tracking-wide flex items-center gap-2">
-                🏥 Hospital Token Engine
+                <img src="zivo_logo.png" alt="Zivo" style="width:44px;height:44px;object-fit:contain;border-radius:10px"> Zivo
             </span>
             <span class="bg-blue-700 text-white text-[10px] uppercase px-2 py-0.5 rounded font-extrabold tracking-wider">
-                Core Terminal
+                TEST VERSION
             </span>
         </div>
 
@@ -284,12 +290,9 @@
                     
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                         <div>
-                            <label class="block text-xs font-bold text-gray-500 mb-1">Select State</label>
-                            <select id="sb_state" onchange="onPatientStateChange(this.value)" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full"><option value="">-- Select State --</option><option>Andhra Pradesh</option><option>Arunachal Pradesh</option><option>Assam</option><option>Bihar</option><option>Chhattisgarh</option><option>Goa</option><option>Gujarat</option><option>Haryana</option><option>Himachal Pradesh</option><option>Jharkhand</option><option>Karnataka</option><option>Kerala</option><option>Madhya Pradesh</option><option>Maharashtra</option><option>Manipur</option><option>Meghalaya</option><option>Mizoram</option><option>Nagaland</option><option>Odisha</option><option>Punjab</option><option>Rajasthan</option><option>Sikkim</option><option>Tamil Nadu</option><option>Telangana</option><option>Tripura</option><option>Uttar Pradesh</option><option>Uttarakhand</option><option>West Bengal</option><option>Delhi</option><option>Jammu and Kashmir</option><option>Ladakh</option></select>
-                        </div>
-                        <div>
-                            <label class="block text-xs font-bold text-gray-500 mb-1">Select City</label>
-                            <select id="sb_city" onchange="onCityChange(this.value)" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full"><option value="">-- Select State First --</option></select>
+                            <label class="block text-xs font-bold text-gray-500 mb-1">Select / Type City</label>
+                            <select id="sb_city_state" class="w-full border rounded-lg p-2 mb-2" onchange="stateChanged('sb_city')"><option value="">All states / legacy records</option></select><input list="cities-dl" id="sb_city" oninput="onCityChange(this.value)" placeholder="e.g. Jhunjhunu / Jaipur" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
+                            <datalist id="cities-dl"></datalist>
                         </div>
                         <div>
                             <label class="block text-xs font-bold text-gray-500 mb-1">Select Hospital</label>
@@ -321,7 +324,6 @@
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
                             <div>📍 <strong>Hospital Address:</strong> <span id="card_hosp_loc">Location</span></div>
                             <div>📞 <strong>Contact Mobile:</strong> <span id="card_hosp_mob" class="font-mono">Mobile</span></div>
-                            <div id="card_hosp_schemes" class="mt-2 flex flex-wrap gap-1"></div>
                         </div>
                         <!-- MAP BUTTON FOR SELECTED HOSPITAL -->
                         <div>
@@ -367,7 +369,7 @@
                     <p class="text-[11px] text-amber-700 font-semibold mt-1">⚠️ Rule: 1 Mobile Number can book only 1 token per doctor per day.</p>
 
                     <button onclick="bookAppointment()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm uppercase p-3.5 rounded-lg tracking-wider shadow transition cursor-pointer flex items-center justify-center gap-2">
-                        <span>Generate & Print Token Number</span> 🎟️
+                        <span>Review fees & book token</span> 🎟️
                     </button>
                 </div>
 
@@ -528,14 +530,11 @@
                 <h2 class="text-blue-700 font-extrabold text-base mb-4 flex items-center">
                     <span class="mr-2">🎛️</span> Reception Command Authentication Deck
                 </h2>
-                <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-4 mb-4">
-                    <div>
-                        <label class="block text-xs font-bold text-gray-500 mb-1">Branch State</label>
-                        <select id="rec_state" onchange="onReceptionStateChange(this.value)" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full"><option value="">-- Select State --</option><option>Andhra Pradesh</option><option>Arunachal Pradesh</option><option>Assam</option><option>Bihar</option><option>Chhattisgarh</option><option>Goa</option><option>Gujarat</option><option>Haryana</option><option>Himachal Pradesh</option><option>Jharkhand</option><option>Karnataka</option><option>Kerala</option><option>Madhya Pradesh</option><option>Maharashtra</option><option>Manipur</option><option>Meghalaya</option><option>Mizoram</option><option>Nagaland</option><option>Odisha</option><option>Punjab</option><option>Rajasthan</option><option>Sikkim</option><option>Tamil Nadu</option><option>Telangana</option><option>Tripura</option><option>Uttar Pradesh</option><option>Uttarakhand</option><option>West Bengal</option><option>Delhi</option><option>Jammu and Kashmir</option><option>Ladakh</option></select>
-                    </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 mb-4">
                     <div>
                         <label class="block text-xs font-bold text-gray-500 mb-1">Branch City</label>
-                        <select id="rec_city" onchange="onReceptionCityChange(this.value)" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full"><option value="">-- Select State First --</option></select>
+                        <select id="rec_city_state" class="w-full border rounded-lg p-2 mb-2" onchange="stateChanged('rec_city')"><option value="">All states / legacy records</option></select><input list="rec-cities-dl" id="rec_city" oninput="onReceptionCityChange(this.value)" placeholder="Type/Select City" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
+                        <datalist id="rec-cities-dl"></datalist>
                     </div>
                     <div>
                         <label class="block text-xs font-bold text-gray-500 mb-1">Hospital Block</label>
@@ -691,13 +690,8 @@
                     </h2>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
-                            <label class="block text-xs font-bold text-gray-500 mb-1">Target State</label>
-                            <select id="h_state" onchange="onHospitalStateChange(this.value)" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full"><option value="">-- Select State --</option><option>Andhra Pradesh</option><option>Arunachal Pradesh</option><option>Assam</option><option>Bihar</option><option>Chhattisgarh</option><option>Goa</option><option>Gujarat</option><option>Haryana</option><option>Himachal Pradesh</option><option>Jharkhand</option><option>Karnataka</option><option>Kerala</option><option>Madhya Pradesh</option><option>Maharashtra</option><option>Manipur</option><option>Meghalaya</option><option>Mizoram</option><option>Nagaland</option><option>Odisha</option><option>Punjab</option><option>Rajasthan</option><option>Sikkim</option><option>Tamil Nadu</option><option>Telangana</option><option>Tripura</option><option>Uttar Pradesh</option><option>Uttarakhand</option><option>West Bengal</option><option>Delhi</option><option>Jammu and Kashmir</option><option>Ladakh</option></select>
-                        </div>
-                        <div>
                             <label class="block text-xs font-bold text-gray-500 mb-1">Target City</label>
-                            <input list="h-cities-dl" id="h_city" onchange="autoFillMapUrl()" placeholder="Select/type city" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
-                            <datalist id="h-cities-dl"></datalist>
+                            <select id="h_city_state" class="w-full border rounded-lg p-2 mb-2" onchange="stateChanged('h_city')"><option value="">All states / legacy records</option></select><input type="text" id="h_city" onchange="autoFillMapUrl()" placeholder="Target City Name (e.g. Jhunjhunu)" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
                         </div>
                         <div>
                             <label class="block text-xs font-bold text-gray-500 mb-1">Hospital Name</label>
@@ -725,42 +719,25 @@
                         </div>
                         <div>
                             <label class="block text-xs font-bold text-gray-500 mb-1">Secret Dashboard Password</label>
-                            <input type="password" id="h_password" placeholder="Set Password" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
-                        </div>
-                        <div class="sm:col-span-2 bg-blue-50 border border-blue-200 rounded-lg p-4">
-                            <label class="block text-xs font-black text-blue-900 mb-2 uppercase">Government Schemes Available</label>
-                            <div class="flex flex-wrap gap-5">
-                                <label class="inline-flex items-center gap-2 text-sm font-bold text-gray-800 cursor-pointer"><input id="h_rghs" type="checkbox" class="w-4 h-4"> RGHS</label>
-                                <label class="inline-flex items-center gap-2 text-sm font-bold text-gray-800 cursor-pointer"><input id="h_pmjay" type="checkbox" class="w-4 h-4"> PMJAY Yojana</label>
-                            </div>
+                            <label class="block text-xs font-bold">Email</label><input id="h_email" class="w-full border rounded-lg p-2 mb-2" autocomplete="off"><label class="block text-xs font-bold">Authorized person</label><input id="h_contact" class="w-full border rounded-lg p-2 mb-2" autocomplete="off"><label class="block text-xs font-bold">Bank account number</label><input id="h_bank" class="w-full border rounded-lg p-2 mb-2" autocomplete="off"><label class="block text-xs font-bold">IFSC</label><input id="h_ifsc" class="w-full border rounded-lg p-2 mb-2" autocomplete="off"><label class="block text-xs font-bold">Account holder</label><input id="h_holder" class="w-full border rounded-lg p-2 mb-2" autocomplete="off"><input type="password" id="h_password" placeholder="Set Password" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
                         </div>
                     </div>
-                    <p class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2">New hospitals and doctors stay hidden from patients until admin verification.</p>
-                    <button onclick="registerHospital()" class="mt-2 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs uppercase px-5 py-3 rounded-lg tracking-wider shadow transition cursor-pointer">
+                    <input type="hidden" id="edit_hospital_id" value="">
+                    <div class="flex gap-2 flex-wrap">
+                    <button id="hospital-submit-btn" onclick="registerHospital()" class="mt-2 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs uppercase px-5 py-3 rounded-lg tracking-wider shadow transition cursor-pointer">
                         Register Hospital Unit 🏢
                     </button>
+                    <button id="cancel-hospital-edit-btn" onclick="resetHospitalForm()" class="mt-2 hidden bg-gray-200 hover:bg-gray-300 text-gray-700 font-bold text-xs uppercase px-5 py-3 rounded-lg cursor-pointer">Cancel Edit</button>
+                    </div>
                 </div>
 
-                <!-- HOSPITAL EDIT MANAGEMENT -->
-                <div class="bg-white p-6 rounded-xl border border-gray-200 shadow-sm space-y-4 lg:col-span-2">
-                    <h2 class="text-blue-700 font-extrabold text-base">✏️ Edit Existing Hospital Details</h2>
-                    <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-                        <select id="hospital_edit_state" onchange="filterHospitalsForEdit()" class="bg-gray-50 border rounded-lg p-3 text-sm"><option value="">All States</option><option>Andhra Pradesh</option><option>Arunachal Pradesh</option><option>Assam</option><option>Bihar</option><option>Chhattisgarh</option><option>Goa</option><option>Gujarat</option><option>Haryana</option><option>Himachal Pradesh</option><option>Jharkhand</option><option>Karnataka</option><option>Kerala</option><option>Madhya Pradesh</option><option>Maharashtra</option><option>Manipur</option><option>Meghalaya</option><option>Mizoram</option><option>Nagaland</option><option>Odisha</option><option>Punjab</option><option>Rajasthan</option><option>Sikkim</option><option>Tamil Nadu</option><option>Telangana</option><option>Tripura</option><option>Uttar Pradesh</option><option>Uttarakhand</option><option>West Bengal</option><option>Delhi</option><option>Jammu and Kashmir</option><option>Ladakh</option></select>
-                        <select id="hospital_edit_city" onchange="filterHospitalsForEdit()" class="bg-gray-50 border rounded-lg p-3 text-sm"><option value="">All Cities</option></select>
-                        <select id="hospital_edit_select" onchange="loadHospitalForEdit(this.value)" class="bg-gray-50 border rounded-lg p-3 text-sm"><option value="">-- Select Hospital --</option></select>
+                <!-- EXISTING HOSPITALS: data is loaded from the configured backend database -->
+                <div class="bg-white p-6 rounded-xl border border-gray-200 shadow-sm space-y-3 lg:col-span-2">
+                    <div class="flex items-center justify-between gap-2 flex-wrap">
+                        <h2 class="text-blue-700 font-extrabold">Existing Hospitals (Connected Database)</h2>
+                        <button onclick="loadHospitalsList()" class="bg-gray-100 border px-3 py-2 rounded text-xs font-bold cursor-pointer">Load / Refresh Hospitals</button>
                     </div>
-                    <input type="hidden" id="edit_hospital_id">
-                    <div id="hospital-edit-fields" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <input id="edit_h_state" class="border rounded-lg p-3 text-sm" placeholder="State">
-                        <input id="edit_h_city" class="border rounded-lg p-3 text-sm" placeholder="City">
-                        <input id="edit_h_name" class="border rounded-lg p-3 text-sm" placeholder="Hospital name">
-                        <input id="edit_h_location" class="border rounded-lg p-3 text-sm" placeholder="Full address">
-                        <input id="edit_h_mobile" class="border rounded-lg p-3 text-sm" placeholder="Contact mobile">
-                        <input id="edit_h_map" class="border rounded-lg p-3 text-sm" placeholder="Google Maps URL">
-                        <input id="edit_h_password" type="password" class="border rounded-lg p-3 text-sm sm:col-span-2" placeholder="New password (leave blank to keep current)">
-                        <div class="flex gap-4 sm:col-span-2"><label><input type="checkbox" id="edit_h_rghs"> RGHS</label><label><input type="checkbox" id="edit_h_pmjay"> PMJAY</label></div>
-                    </div>
-                    <button onclick="saveHospitalEdit()" id="save-hospital-edit" class="hidden bg-emerald-600 text-white rounded-lg px-4 py-3 text-sm font-bold">Save Hospital Changes</button>
+                    <div class="overflow-x-auto"><table class="w-full text-left text-xs"><thead class="bg-gray-100"><tr><th class="p-2">City</th><th class="p-2">Hospital</th><th class="p-2">Mobile</th><th class="p-2">Address</th><th class="p-2">Action</th></tr></thead><tbody id="hospital-list-body"><tr><td colspan="5" class="p-3 text-center text-gray-500">Click Load / Refresh Hospitals</td></tr></tbody></table></div>
                 </div>
 
                 <!-- DOCTOR MATRIX MANAGEMENT -->
@@ -869,7 +846,8 @@
             </div>
         </section>
 
-    </main>
+    <section id="payment-review" hidden class="bg-white p-6 border rounded-xl space-y-3"><h2 class="font-black text-lg">Review payment</h2><p id="payment-breakdown"></p><p>Pay securely using Razorpay.</p><a id="payment-link" target="_blank" rel="noopener" class="inline-block bg-blue-800 text-white p-3 rounded-xl">Open Razorpay checkout</a><input id="payment-reference" type="hidden"><button onclick="checkTestPayment()" class="bg-teal-700 text-white p-3 rounded-xl">Check payment status</button><p id="payment-state" role="status"></p></section>
+<section class="bg-white p-5 rounded-xl"><h2 class="font-bold">Policies (draft for review)</h2><details><summary>Privacy</summary>Booking details are used to manage OPD appointments and payment reconciliation. Do not enter real patient data in this test version.</details><details><summary>Terms and medical disclaimer</summary>Zivo facilitates appointments; clinical care is provided by the hospital. Queue estimates are not guarantees. For emergencies contact local emergency services.</details><details><summary>Cancellation and refunds</summary>Test payments only. Production refund eligibility, timing and hospital cancellation rules must be approved before launch.</details><details><summary>Support and data deletion</summary>Contact the Zivo operator to request assistance or deletion, subject to applicable retention obligations.</details></section></main>
 
     <!-- FLOATING FOOTER -->
     <footer class="text-center text-[11px] text-gray-500 pb-6 border-t border-gray-200 pt-4 max-w-6xl mx-auto">
@@ -878,51 +856,80 @@
 
     <!-- INTERACTION LOGIC SCRIPT -->
     <script>
+        // Production FastAPI backend — MongoDB Atlas is the source of truth.
         const API_URL = "https://hospital-token-backend-tuv6.onrender.com/api";
 
         let localDoctorsCache = [];
         let selectedDoctorData = null;
         let currentTicketData = null;
         let trackedTicketData = null;
+        let localReceptionAppointmentsCache = [];
+        let localHospitalsCache = [];
 
-        function getBackendBaseUrl() {
-            return API_URL.replace(/\/api\/?$/, '');
+        let backendWarmPromise = null;
+        async function warmBackend() {
+            if (backendWarmPromise) return backendWarmPromise;
+            backendWarmPromise = (async () => {
+                let lastErr = null;
+                for (let attempt = 1; attempt <= 2; attempt++) {
+                    const controller = new AbortController();
+                    const timer = setTimeout(() => controller.abort(), 60000);
+                    try {
+                        const r = await fetch(`${API_URL.replace(/\/+$/, '')}/health`, {cache:'no-store', signal:controller.signal, credentials:'omit'});
+                        if (r.ok) return true;
+                        lastErr = new Error(`Backend health ${r.status}`);
+                    } catch(e) { lastErr=e; }
+                    finally { clearTimeout(timer); }
+                }
+                backendWarmPromise=null;
+                throw lastErr || new Error('Backend unavailable');
+            })();
+            return backendWarmPromise;
         }
 
-        // Production API helper: always use the deployed FastAPI backend.
-        // Do not fall back to the frontend origin because that creates misleading 404s.
         async function apiFetch(endpointPath, options = {}) {
             let cleanPath = endpointPath.startsWith('/') ? endpointPath : '/' + endpointPath;
-            if (cleanPath.startsWith('/api/')) cleanPath = cleanPath.substring(4);
-            if (cleanPath === '/api') cleanPath = '/';
-            const url = `${API_URL.replace(/\/+$/, '')}${cleanPath}`;
-            const method = (options.method || 'GET').toUpperCase();
-            // Render cold-starts can take a little time. Retry GETs more aggressively,
-            // while never duplicating a POST/PUT/DELETE more than once.
-            const maxAttempts = method === 'GET' ? 4 : 2;
-            let lastErr = null;
-            for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-                const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), attempt === 1 ? 20000 : 30000);
-                try {
-                    const headers = {
-                        ...(options.body && typeof options.body === 'string' ? {'Content-Type': 'application/json'} : {}),
-                        ...(options.headers || {})
-                    };
-                    const res = await fetch(url, { ...options, headers, signal: controller.signal });
-                    if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < maxAttempts) {
-                        await new Promise(r => setTimeout(r, 900 * attempt));
-                        continue;
-                    }
-                    return res;
-                } catch (err) {
-                    lastErr = err;
-                    if (attempt < maxAttempts) { await new Promise(r => setTimeout(r, 700 * attempt)); continue; }
-                } finally { clearTimeout(timeoutId); }
+            if (!cleanPath.startsWith('/api/')) {
+                cleanPath = '/api' + cleanPath;
             }
-            if (lastErr && lastErr.name === 'AbortError') throw new Error('Backend request timed out. Render may be waking up; please try again.');
-            console.error(`Fetch error for ${url}:`, lastErr);
-            throw new Error('Backend server is unreachable. Check the Render deployment.');
+
+            const url = `${API_URL.replace(/\/+$/, '')}${cleanPath.substring(4)}`;
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 20000);
+
+            try {
+                const headers = { ...(options.headers || {}) };
+                if (options.body && !headers['Content-Type']) {
+                    headers['Content-Type'] = 'application/json';
+                }
+
+                const res = await fetch(url, {
+                    ...options,
+                    headers,
+                    signal: controller.signal,
+                    credentials: 'omit'
+                });
+
+                if (!res.ok) {
+                    let detail = `Request failed (${res.status})`;
+                    try {
+                        const data = await res.clone().json();
+                        detail = data.detail || data.message || detail;
+                    } catch (_) {}
+                    console.error("API error:", url, detail);
+                }
+                return res;
+            } catch (err) {
+                console.error("Production backend request failed:", err);
+                return new Response(
+                    JSON.stringify({ detail: err.name === 'AbortError'
+                        ? "Backend took too long to respond. Please try again."
+                        : "Could not reach the Zivo backend. Check backend URL, server availability, or network, then retry." }),
+                    { status: 503, headers: { 'Content-Type': 'application/json' } }
+                );
+            } finally {
+                clearTimeout(timeoutId);
+            }
         }
 
         // Custom Popup Alert Toast Function for EVERY Action
@@ -962,7 +969,9 @@
         window.addEventListener('DOMContentLoaded', () => {
             const now = new Date();
             document.getElementById('report_month').value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-            loadGlobalCities();
+            warmBackend().catch(e => console.warn('Backend warm-up:', e)).finally(() => loadGlobalCities());
+            // Keep the backend warm while the app is actively open. This does not bypass Render idle rules when nobody is using the app.
+            setInterval(() => warmBackend().catch(() => {}), 10 * 60 * 1000);
 
             // Background Realtime Polling Interval (Every 4s)
             setInterval(async () => {
@@ -1097,99 +1106,38 @@
             showPopup(`Switched to ${tabName.toUpperCase()} Panel`);
         }
 
-        let bootstrapCache = null;
-        const CITY_STATE_LOOKUP = {
-            "jaipur":"Rajasthan","jhunjhunu":"Rajasthan","jodhpur":"Rajasthan","udaipur":"Rajasthan","kota":"Rajasthan","ajmer":"Rajasthan","bikaner":"Rajasthan","alwar":"Rajasthan",
-            "lucknow":"Uttar Pradesh","kanpur":"Uttar Pradesh","varanasi":"Uttar Pradesh","agra":"Uttar Pradesh","prayagraj":"Uttar Pradesh","ghaziabad":"Uttar Pradesh","noida":"Uttar Pradesh","gorakhpur":"Uttar Pradesh",
-            "delhi":"Delhi","new delhi":"Delhi","gurugram":"Haryana","gurgaon":"Haryana","faridabad":"Haryana","chandigarh":"Punjab",
-            "mumbai":"Maharashtra","pune":"Maharashtra","nagpur":"Maharashtra","nashik":"Maharashtra","thane":"Maharashtra",
-            "ahmedabad":"Gujarat","surat":"Gujarat","vadodara":"Gujarat","rajkot":"Gujarat",
-            "bhopal":"Madhya Pradesh","indore":"Madhya Pradesh","gwalior":"Madhya Pradesh","jabalpur":"Madhya Pradesh",
-            "bengaluru":"Karnataka","bangalore":"Karnataka","mysuru":"Karnataka","hubli":"Karnataka",
-            "chennai":"Tamil Nadu","coimbatore":"Tamil Nadu","madurai":"Tamil Nadu","hyderabad":"Telangana","warangal":"Telangana",
-            "kolkata":"West Bengal","howrah":"West Bengal","patna":"Bihar","ranchi":"Jharkhand","raipur":"Chhattisgarh",
-            "bhubaneswar":"Odisha","cuttack":"Odisha","guwahati":"Assam","dehradun":"Uttarakhand","shimla":"Himachal Pradesh",
-            "amritsar":"Punjab","ludhiana":"Punjab","jalandhar":"Punjab","kochi":"Kerala","thiruvananthapuram":"Kerala","visakhapatnam":"Andhra Pradesh","vijayawada":"Andhra Pradesh"
-        };
-        function stateForHospital(h) { return h.state || CITY_STATE_LOOKUP[String(h.city||"").toLowerCase()] || ""; }
-        async function getHospitalRecords() {
-            try { const r=await apiFetch('/meta/hospitals/all'); if(r.ok) return await r.json(); } catch(e){}
-            return bootstrapCache?.hospitals || [];
-        }
-        function citiesInState(state, hospitals) {
-            return [...new Set((hospitals||[]).filter(h=>stateForHospital(h)===state).map(h=>h.city).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
-        }
-        async function fillCitySelect(id, state, placeholder, hospitals=null) {
-            const list=hospitals || await getHospitalRecords();
-            const el=document.getElementById(id); if(!el) return;
-            el.innerHTML=`<option value="">${placeholder}</option>`;
-            citiesInState(state,list).forEach(c=>el.insertAdjacentHTML('beforeend',`<option value="${c}">${c}</option>`));
-        }
-        async function onPatientStateChange(state) {
-            await fillCitySelect('sb_city',state,'-- Select City --');
-            document.getElementById('sb_hospital').innerHTML='<option value="">-- Choose Hospital --</option>';
-            document.getElementById('sb_doctor').innerHTML='<option value="">-- Choose Doctor --</option>';
-        }
-        async function onReceptionStateChange(state) {
-            await fillCitySelect('rec_city',state,'-- Select City --');
-            document.getElementById('rec_hospital').innerHTML='<option value="">-- Choose Hospital --</option>';
-            document.getElementById('rec_doctor').innerHTML='<option value="">-- Choose Doctor --</option>';
-        }
-        async function onHospitalStateChange(state) {
-            const hospitals=await getHospitalRecords();
-            const dl=document.getElementById('h-cities-dl'); dl.innerHTML='';
-            citiesInState(state,hospitals).forEach(c=>dl.insertAdjacentHTML('beforeend',`<option value="${c}">`));
-            document.getElementById('h_city').value='';
-        }
-
-        function renderBootstrapLists(data) {
-            const cities = data?.cities || [];
-            const dl = document.getElementById('cities-dl');
-            const rdl = document.getElementById('rec-cities-dl');
-            if (!dl || !rdl) return;
-            dl.innerHTML = ""; rdl.innerHTML = "";
-            cities.forEach(c => { dl.innerHTML += `<option value="${c}">`; rdl.innerHTML += `<option value="${c}">`; });
-        }
         async function loadGlobalCities() {
-            // UI becomes usable immediately from the last session's metadata; backend remains the source of truth.
             try {
-                const cached = sessionStorage.getItem('hospital_token_bootstrap');
-                if (cached) { bootstrapCache = JSON.parse(cached); renderBootstrapLists(bootstrapCache); }
-            } catch (_) {}
-            try {
-                const res = await apiFetch('/meta/bootstrap');
-                if(!res.ok) throw new Error(await res.text());
-                bootstrapCache = await res.json();
-                try { sessionStorage.setItem('hospital_token_bootstrap', JSON.stringify(bootstrapCache)); } catch (_) {}
-                renderBootstrapLists(bootstrapCache);
-                loadHospitalEditList();
+                const res = await apiFetch('/meta/cities');
+                const cities = await res.json();
+                const dl = document.getElementById('cities-dl');
+                const rdl = document.getElementById('rec-cities-dl');
+                dl.innerHTML = ""; rdl.innerHTML = "";
+                cities.forEach(c => {
+                    dl.innerHTML += `<option value="${c}">`;
+                    rdl.innerHTML += `<option value="${c}">`;
+                });
             } catch(e) {
-                console.error("Bootstrap failed, trying cities endpoint:", e);
-                try {
-                    const res = await apiFetch('/meta/cities');
-                    const cities = await res.json();
-                    renderBootstrapLists({cities, hospitals: bootstrapCache?.hospitals || [], doctors: bootstrapCache?.doctors || []});
-                    loadHospitalEditList();
-                } catch(err) { console.error(err); }
+                console.error("Error loading cities:", e);
             }
         }
 
         async function onCityChange(city) {
             if(!city) return;
             document.getElementById('doc-info-card').classList.add('hidden');
-            const hospitals = bootstrapCache?.hospitals?.filter(h => String(h.city||'').toLowerCase() === city.trim().toLowerCase()) || null;
-            const finalHospitals = hospitals || await (async()=>{ const res=await apiFetch(`/meta/hospitals?city=${encodeURIComponent(city.trim())}`); return await res.json(); })();
+            const res = await apiFetch(`/meta/hospitals?city=${encodeURIComponent(city.trim())}&state=${encodeURIComponent(document.getElementById("sb_city_state").value)}`);
+            const hospitals = await res.json();
             const select = document.getElementById('sb_hospital');
             select.innerHTML = '<option value="">-- Choose Hospital --</option>';
-            finalHospitals.forEach(h => { const sc=[]; if(h.rghs || (h.schemes&&h.schemes.rghs)) sc.push('RGHS'); if(h.pmjay || (h.schemes&&h.schemes.pmjay)) sc.push('PMJAY'); const label=sc.length ? `${h.name} — ${sc.join(' • ')}` : h.name; select.innerHTML += `<option value="${h.name}">${label}</option>`; });
+            hospitals.forEach(h => { select.innerHTML += `<option value="${h.name}">${h.name}</option>`; });
         }
 
         async function onHospitalChange(hospName) {
             const city = document.getElementById('sb_city').value;
             if(!city || !hospName) return;
             document.getElementById('doc-info-card').classList.add('hidden');
-            const cached = bootstrapCache?.doctors?.filter(d => String(d.city||'').toLowerCase() === city.trim().toLowerCase() && String(d.hospital_name||'').toLowerCase() === hospName.trim().toLowerCase());
-            localDoctorsCache = cached || await (async()=>{ const res=await apiFetch(`/meta/doctors?city=${encodeURIComponent(city.trim())}&hospital_name=${encodeURIComponent(hospName.trim())}`); return await res.json(); })();
+            const res = await apiFetch(`/meta/doctors?city=${encodeURIComponent(city.trim())}&hospital_name=${encodeURIComponent(hospName.trim())}`);
+            localDoctorsCache = await res.json(); if(!res.ok){showPopup("Invalid PIN or request failed",true);return;}
             const select = document.getElementById('sb_doctor');
             select.innerHTML = '<option value="">-- Choose Doctor --</option>';
             localDoctorsCache.forEach(d => { select.innerHTML += `<option value="${d.name}">${d.name} (${d.speciality})</option>`; });
@@ -1230,8 +1178,6 @@
 
                     document.getElementById('card_hosp_loc').innerText = locStr;
                     document.getElementById('card_hosp_mob').innerText = mobStr;
-                    const sc = []; if(h && (h.rghs || (h.schemes&&h.schemes.rghs))) sc.push('✓ RGHS'); if(h && (h.pmjay || (h.schemes&&h.schemes.pmjay))) sc.push('✓ PMJAY Yojana');
-                    document.getElementById('card_hosp_schemes').innerHTML = sc.length ? sc.map(x=>`<span class=\"px-2 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black\">${x}</span>`).join('') : '<span class=\"text-[10px] text-gray-400 font-bold\">No government scheme listed</span>';
                     document.getElementById('card_hosp_map_btn').href = mapUrl;
                 });
 
@@ -1286,11 +1232,11 @@
 
         async function onReceptionCityChange(city) {
             if(!city) return;
-            const res = await apiFetch(`/meta/hospitals?city=${encodeURIComponent(city.trim())}`);
+            const res = await apiFetch(`/meta/hospitals?city=${encodeURIComponent(city.trim())}&state=${encodeURIComponent(document.getElementById("rec_city_state").value)}`);
             const hospitals = await res.json();
             const select = document.getElementById('rec_hospital');
             select.innerHTML = '<option value="">-- Choose Hospital --</option>';
-            hospitals.forEach(h => { const sc=[]; if(h.rghs || (h.schemes&&h.schemes.rghs)) sc.push('RGHS'); if(h.pmjay || (h.schemes&&h.schemes.pmjay)) sc.push('PMJAY'); const label=sc.length ? `${h.name} — ${sc.join(' • ')}` : h.name; select.innerHTML += `<option value="${h.name}">${label}</option>`; });
+            hospitals.forEach(h => { select.innerHTML += `<option value="${h.name}">${h.name}</option>`; });
         }
 
         async function onReceptionHospitalChange(hospName) {
@@ -1304,97 +1250,74 @@
         }
 
         async function registerHospital() {
+            const editId = document.getElementById('edit_hospital_id').value;
             const payload = {
-                state: document.getElementById('h_state').value,
                 city: document.getElementById('h_city').value,
+                state: document.getElementById("h_city_state").value,
+                email:document.getElementById("h_email").value, contact_name:document.getElementById("h_contact").value, bank_account:document.getElementById("h_bank").value, bank_ifsc:document.getElementById("h_ifsc").value, bank_holder:document.getElementById("h_holder").value,
                 name: document.getElementById('h_name').value,
                 location: document.getElementById('h_location').value,
                 map_url: document.getElementById('h_map_url').value,
                 mobile: document.getElementById('h_mobile').value,
-                password: document.getElementById('h_password').value,
-                rghs: document.getElementById('h_rghs').checked,
-                pmjay: document.getElementById('h_pmjay').checked
+                password: document.getElementById('h_password').value
             };
-
-            if(!payload.city || !payload.name || !payload.mobile || !payload.password) {
-                return showPopup("City, Hospital Name, Mobile and Password are required!", true);
+            if(!payload.city || !payload.name || !payload.mobile || (!editId && !payload.password)) {
+                return showPopup("City, Hospital Name, Mobile and Password are required for new registration!", true);
             }
-
-            const res = await apiFetch('/hospital/register', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify(payload)
-            });
-            const data = await res.json();
+            if(!editId && (!payload.state || !payload.email)) return showPopup("State and email required",true);
+            const endpoint = editId ? `/hospital/update/${encodeURIComponent(editId)}` : '/hospital/register';
+            const method = editId ? 'PUT' : 'POST';
+            const pin=editId?prompt('Hospital security PIN'):''; if(editId&&!pin)return;  if(editId && !payload.password) delete payload.password;
+            let res, data;
+            try {
+                res = await apiFetch(endpoint, {method, headers: {'Content-Type':'application/json','X-Hospital-Pin':pin}, body: JSON.stringify(payload)});
+                data = await res.json().catch(() => ({}));
+            } catch (err) {
+                console.error('Hospital registration/update failed:', err);
+                return showPopup(`Hospital request failed: ${err.message || 'Unknown error'}. Please retry.`, true);
+            }
             if(res.ok) {
-                showPopup("Hospital Unit Registered Successfully! 🎉");
+                showPopup(editId ? "Hospital updated successfully." : "Hospital registered. It will appear to patients after admin verification. 🎉");
                 document.getElementById('doc_h_city').value = payload.city;
                 document.getElementById('doc_h_name').value = payload.name;
-                bootstrapCache = null;
+                resetHospitalForm();
                 loadGlobalCities();
-            } else { 
-                showPopup(data.detail || "Failed to register hospital.", true); 
-            }
+                loadHospitalsList();
+            } else showPopup(data.detail || "Hospital operation failed.", true);
         }
 
-        let hospitalsForEditCache = [];
-        async function loadHospitalEditList() {
-            hospitalsForEditCache = await getHospitalRecords();
-            const states = [...new Set(hospitalsForEditCache.map(stateForHospital).filter(Boolean))].sort();
-            const stateSel=document.getElementById('hospital_edit_state');
-            const current=stateSel.value;
-            stateSel.innerHTML='<option value="">All States</option>'+states.map(s=>`<option value="${s}">${s}</option>`).join('');
-            if(states.includes(current)) stateSel.value=current;
-            filterHospitalsForEdit();
+        function resetHospitalForm() {
+            document.getElementById('edit_hospital_id').value = '';
+            ['h_city','h_name','h_location','h_map_url','h_mobile','h_password'].forEach(id => document.getElementById(id).value='');
+            document.getElementById('hospital-submit-btn').innerText = 'Register Hospital Unit 🏢';
+            document.getElementById('cancel-hospital-edit-btn').classList.add('hidden');
         }
-        function filterHospitalsForEdit() {
-            const state=document.getElementById('hospital_edit_state').value;
-            const citySel=document.getElementById('hospital_edit_city');
-            const cities=[...new Set(hospitalsForEditCache.filter(h=>!state||stateForHospital(h)===state).map(h=>h.city).filter(Boolean))].sort();
-            const priorCity=citySel.value;
-            citySel.innerHTML='<option value="">All Cities</option>'+cities.map(c=>`<option value="${c}">${c}</option>`).join('');
-            if(cities.includes(priorCity)) citySel.value=priorCity;
-            const city=citySel.value;
-            const list=hospitalsForEditCache.filter(h=>(!state||stateForHospital(h)===state)&&(!city||h.city===city));
-            const sel=document.getElementById('hospital_edit_select');
-            sel.innerHTML='<option value="">-- Select Hospital --</option>'+list.map(h=>`<option value="${h.id||h._id}">${h.name} (${h.city})</option>`).join('');
+
+        async function loadHospitalsList() {
+            const res = await apiFetch('/hospitals');
+            const data = await res.json();
+            if(!res.ok || !Array.isArray(data)) { showPopup('Could not load hospitals from backend.', true); return; }
+            localHospitalsCache = data;
+            const tbody = document.getElementById('hospital-list-body');
+            tbody.innerHTML = '';
+            if(!data.length) { tbody.innerHTML='<tr><td colspan="5" class="p-3 text-center text-gray-500">No hospitals found in connected database.</td></tr>'; return; }
+            data.forEach(h => {
+                const id = h.id || h._id || '';
+                const row = document.createElement('tr'); row.className='border-b hover:bg-gray-50';
+                [h.city||'',h.name||'',h.mobile||'',h.location||''].forEach(v => { const td=document.createElement('td'); td.className='p-2'; td.textContent=String(v); row.appendChild(td); });
+                const action=document.createElement('td'); action.className='p-2'; const btn=document.createElement('button'); btn.textContent='Edit'; btn.className='px-2 py-1 border border-blue-600 text-blue-600 rounded font-bold'; btn.onclick=()=>editHospital(id); action.appendChild(btn); row.appendChild(action); tbody.appendChild(row);
+            });
+            showPopup(`Loaded ${data.length} hospitals from backend.`);
         }
-        function loadHospitalForEdit(id) {
-            const h=hospitalsForEditCache.find(x=>String(x.id||x._id)===String(id));
-            const box=document.getElementById('hospital-edit-fields');
-            const save=document.getElementById('save-hospital-edit');
-            if(!h){box.classList.add('hidden');save.classList.add('hidden');return;}
+
+        function editHospital(id) {
+            const item=localHospitalsCache.find(x=>String(x.id||x._id)===String(id)); if(!item) return;
             document.getElementById('edit_hospital_id').value=id;
-            document.getElementById('edit_h_state').value=stateForHospital(h);
-            document.getElementById('edit_h_city').value=h.city||'';
-            document.getElementById('edit_h_name').value=h.name||'';
-            document.getElementById('edit_h_location').value=h.location||'';
-            document.getElementById('edit_h_mobile').value=h.mobile||'';
-            document.getElementById('edit_h_map').value=h.map_url||'';
-            document.getElementById('edit_h_password').value='';
-            document.getElementById('edit_h_rghs').checked=!!(h.rghs||h.schemes?.rghs);
-            document.getElementById('edit_h_pmjay').checked=!!(h.pmjay||h.schemes?.pmjay);
-            box.classList.remove('hidden');save.classList.remove('hidden');
-        }
-        async function saveHospitalEdit() {
-            const id=document.getElementById('edit_hospital_id').value;
-            const payload={
-                state:document.getElementById('edit_h_state').value,
-                city:document.getElementById('edit_h_city').value,
-                name:document.getElementById('edit_h_name').value.trim(),
-                location:document.getElementById('edit_h_location').value.trim(),
-                map_url:document.getElementById('edit_h_map').value.trim(),
-                mobile:document.getElementById('edit_h_mobile').value.trim(),
-                password:document.getElementById('edit_h_password').value,
-                rghs:document.getElementById('edit_h_rghs').checked,
-                pmjay:document.getElementById('edit_h_pmjay').checked
-            };
-            if(!payload.state||!payload.city||!payload.name||!payload.mobile) return showPopup('State, City, Hospital name and mobile are required.',true);
-            const res=await apiFetch(`/hospital/update/${encodeURIComponent(id)}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-            const data=await res.json().catch(()=>({}));
-            if(!res.ok) return showPopup(data.detail||'Hospital update failed',true);
-            showPopup('Hospital details updated successfully.');
-            bootstrapCache=null;loadGlobalCities();loadHospitalEditList();
+            document.getElementById('h_city').value=item.city||''; document.getElementById('h_name').value=item.name||'';
+            document.getElementById('h_location').value=item.location||''; document.getElementById('h_map_url').value=item.map_url||'';
+            document.getElementById('h_mobile').value=item.mobile||''; document.getElementById('h_password').value='';
+            document.getElementById('hospital-submit-btn').innerText='Update Hospital'; document.getElementById('cancel-hospital-edit-btn').classList.remove('hidden');
+            showPopup(`Editing ${item.name||'hospital'}`);
         }
 
         async function addDoctor() {
@@ -1418,6 +1341,7 @@
                 return showPopup("City, Hospital Name, and Doctor Name are required!", true);
             }
 
+            const pin=prompt("Hospital security PIN"); if(!pin)return;
             let endpoint = '/doctor/add';
             let method = 'POST';
 
@@ -1428,13 +1352,13 @@
 
             const res = await apiFetch(endpoint, {
                 method: method,
-                headers: {'Content-Type': 'application/json'},
+                headers: {'Content-Type': 'application/json','X-Hospital-Pin':pin},
                 body: JSON.stringify(payload)
             });
             const data = await res.json();
 
             if(res.ok) {
-                showPopup(docId ? "Doctor Profile updated successfully! 🩺" : "Doctor profile created successfully! 🩺");
+                showPopup(docId ? "Doctor Profile updated successfully! 🩺" : "Doctor added. Admin verification is required before patients can book. 🩺");
                 resetDoctorForm();
                 loadDoctorsListForSetup();
             } else { 
@@ -1447,7 +1371,7 @@
             const hosp = document.getElementById('doc_h_name').value;
             if(!city || !hosp) return showPopup("Please enter Target City and Target Hospital Name first!", true);
 
-            const res = await apiFetch(`/meta/doctors?city=${encodeURIComponent(city.trim())}&hospital_name=${encodeURIComponent(hosp.trim())}&include_pending=true`);
+            const res = await apiFetch(`/meta/doctors?city=${encodeURIComponent(city.trim())}&hospital_name=${encodeURIComponent(hosp.trim())}&include_pending=true`,{headers:{"X-Hospital-Pin":prompt("Hospital security PIN")||""}});
             localDoctorsCache = await res.json();
             
             const container = document.getElementById('setup-doctors-list-box');
@@ -1504,7 +1428,7 @@
 
         async function triggerDeleteDoctor(id) {
             if(!confirm("Are you sure you want to remove this doctor profile?")) return;
-            const res = await apiFetch(`/doctor/delete/${id}`, { method: 'DELETE' });
+            const pin=prompt('Hospital security PIN'); if(!pin)return; const res = await apiFetch(`/doctor/delete/${id}`, { method: 'DELETE',headers:{'X-Hospital-Pin':pin} });
             if(res.ok) {
                 showPopup("Doctor Profile removed successfully! 🗑️");
                 loadDoctorsListForSetup();
@@ -1542,11 +1466,15 @@
                 patient_name: name, age: parseInt(age||0), gender, mobile, address: address || "N/A", status: "Unpaid"
             };
 
-            const res = await apiFetch('/appointment/book', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify(payload)
-            });
+            const res = await apiFetch('/v2/payment/start', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+            const quote = await res.json();
+            if (!res.ok) return showPopup(String(quote.detail || 'Payment unavailable'), true);
+            document.getElementById('payment-review').hidden = false;
+            document.getElementById('payment-breakdown').textContent = `Hospital: ₹${(quote.hospital_fee/100).toFixed(2)} | Gateway: ₹${(quote.gateway_fee/100).toFixed(2)} | Zivo: ₹${(quote.zivo_fee/100).toFixed(2)} | Total: ₹${(quote.total/100).toFixed(2)}`;
+            document.getElementById('payment-link').href = quote.url;
+            document.getElementById('payment-reference').value = quote.reference;
+            const timer=setInterval(async()=>{try{await checkTestPayment();if(document.getElementById("payment-state").textContent.startsWith("Paid token"))clearInterval(timer);}catch(e){}},5000);
+            return;
             const data = await res.json();
 
             if(res.ok) {
@@ -1731,7 +1659,6 @@
                     id: trackedTicketData.apt_id,
                     token_no: trackedTicketData.token_no,
                     mobile: trackedTicketData.mobile,
-                    city: trackedTicketData.city || document.getElementById('track_city')?.value || document.getElementById('sb_city')?.value || '',
                     hospital_name: trackedTicketData.hospital_name,
                     doctor_name: trackedTicketData.doctor_name
                 })
@@ -1765,6 +1692,7 @@
             const data = await res.json();
 
             if(res.ok) {
+                localReceptionAppointmentsCache = Array.isArray(data.tokens) ? data.tokens : [];
                 document.getElementById('rec-live-number-badge').innerText = `#${data.live_ongoing}`;
                 document.getElementById('rec-doc-fees-badge').innerText = `OPD Fee: ₹${data.doctor_fees || 200}`;
                 
@@ -1793,7 +1721,7 @@
                     tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-gray-500 font-medium">No appointments booked for today yet.</td></tr>`;
                 } else {
                     data.tokens.forEach(t => {
-                        const isCurrent = Number(t.token_no) === Number(data.live_ongoing);
+                        const isCurrent = t.token_no === data.live_ongoing;
                         const rowBg = isCurrent ? "bg-amber-50/80 font-bold" : (t.status === "Cancelled" ? "bg-red-50/50 opacity-60" : "hover:bg-gray-50");
                         
                         let statusBadge = `<span class="bg-amber-100 text-amber-800 px-2.5 py-1 rounded text-xs font-bold">Unpaid</span>`;
@@ -1829,23 +1757,32 @@
         }
 
         async function triggerReceptionAction(action, targetToken = null) {
-            const city = document.getElementById('rec_city').value.trim();
-            const hosp = document.getElementById('rec_hospital').value.trim();
-            const doc = document.getElementById('rec_doctor').value.trim();
-            if (!city || !hosp) return showPopup("Select City and Hospital first.", true);
-            try {
-                const res = await apiFetch('/reception/action', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({action, city, hospital_name: hosp, doctor_name: doc, target_token: targetToken})
-                });
-                const data = await res.json().catch(() => ({}));
-                if (!res.ok) throw new Error(data.detail || `Action failed (${res.status})`);
-                showPopup(data.message || "Action completed successfully!");
-                await loadReceptionPanel(true);
-            } catch (err) {
-                console.error("Reception action error:", err);
-                showPopup(err.message || "Reception action failed.", true);
+            const city = document.getElementById('rec_city').value;
+            const hosp = document.getElementById('rec_hospital').value;
+            const doc = document.getElementById('rec_doctor').value;
+
+            const payload = {
+                action,
+                city,
+                hospital_name: hosp,
+                doctor_name: doc,
+                target_token: targetToken ? Number(targetToken) : null
+            };
+
+            const query = `action=${action}&city=${encodeURIComponent(city)}&hospital_name=${encodeURIComponent(hosp)}&doctor_name=${encodeURIComponent(doc)}&target_token=${targetToken || ''}`;
+            
+            const res = await apiFetch(`/reception/action?${query}`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+
+            if(res.ok) {
+                showPopup(data.message || "Action updated successfully!");
+                loadReceptionPanel(true); // Refresh table
+            } else {
+                showPopup(data.detail || "Action failed.", true);
             }
         }
 
@@ -2357,75 +2294,120 @@
         }
 
         async function downloadReportPDF() {
-            const city = document.getElementById('rec_city').value.trim();
-            const hosp = document.getElementById('rec_hospital').value.trim();
-            const docName = document.getElementById('rec_doctor').value.trim();
-            const month = document.getElementById('report_month').value || new Date().toISOString().slice(0, 7);
-            if (!city || !hosp) return showPopup("Select City and Hospital first.", true);
-            showPopup(`📄 Generating real ledger PDF for ${month}...`);
-            const query = `city=${encodeURIComponent(city)}&hospital_name=${encodeURIComponent(hosp)}&doctor_name=${encodeURIComponent(docName)}&month=${encodeURIComponent(month)}`;
-            const filename = `Report_${(hosp || 'Hospital').replace(/\s+/g, '_')}_${month}.pdf`;
+            const city = document.getElementById('rec_city').value;
+            const hosp = document.getElementById('rec_hospital').value;
+            const doc = document.getElementById('rec_doctor').value;
+            const monthInput = document.getElementById('report_month').value;
+            const month = monthInput || new Date().toISOString().slice(0, 7);
 
-            // Server PDF is the source of truth: it contains real MongoDB records.
-            try {
-                const res = await apiFetch(`/reception/download-pdf?${query}`);
-                const contentType = (res.headers.get('content-type') || '').toLowerCase();
-                if (res.ok && contentType.includes('application/pdf')) {
-                    const blob = await res.blob();
-                    deliverGeneratedPdfFromBlob(blob, filename, `Ledger Report ${month}`);
-                    return;
-                }
-                const errText = await res.text().catch(() => '');
-                console.warn('Server PDF response:', res.status, contentType, errText);
-            } catch (e) { console.warn('Server PDF failed:', e); }
+            showPopup(`📄 Fetching & Generating PDF Ledger Report for ${month}...`);
 
-            // JSON fallback -> client PDF, still using only real records.
+            let fetchedRecords = null;
+            let summaryData = null;
+
+            // Step 1: Try fetching json monthly records from backend API
             try {
+                const query = `city=${encodeURIComponent(city)}&hospital_name=${encodeURIComponent(hosp)}&doctor_name=${encodeURIComponent(doc)}&month=${encodeURIComponent(month)}`;
                 const res = await apiFetch(`/reports/ledger/data?${query}`);
-                const data = await res.json();
-                if (!res.ok) throw new Error(data.detail || 'Unable to load report data');
-                generateClientLedgerPdf(city, hosp, docName, month, Array.isArray(data.records) ? data.records : [], data.summary || null);
-            } catch (e) {
-                console.error('Report PDF fallback failed:', e);
-                showPopup("Could not generate report. Check the backend deployment and try again.", true);
+
+                if (res.ok) {
+                    const jsonRes = await res.json();
+                    if (jsonRes && jsonRes.records && jsonRes.records.length > 0) {
+                        fetchedRecords = jsonRes.records;
+                        summaryData = jsonRes.summary;
+                    }
+                }
+            } catch (err) {
+                console.warn("API ledger JSON fetch warning:", err);
             }
+
+            // Step 2: Client jsPDF engine call
+            const jsPDFClass = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
+            if (jsPDFClass) {
+                const recsToUse = (fetchedRecords && fetchedRecords.length > 0) ? fetchedRecords : (localReceptionAppointmentsCache || []);
+                generateClientLedgerPdf(city, hosp, doc, month, recsToUse, summaryData);
+                return;
+            }
+
+            // Step 3: Fallback server fetch
+            const query = `city=${encodeURIComponent(city)}&hospital_name=${encodeURIComponent(hosp)}&doctor_name=${encodeURIComponent(doc)}&month=${encodeURIComponent(month)}`;
+            const filename = `Report_${(hosp||'Hospital').replace(/\s+/g, '_')}_${month}.pdf`;
+
+            const candidateUrls = [`${API_URL}/reception/download-pdf?${query}`];
+
+            for (let url of candidateUrls) {
+                try {
+                    const res = await fetch(url, {credentials:'omit'});
+                    const contentType = res.headers.get('content-type') || '';
+                    if (res.ok && (contentType.includes('application/pdf') || contentType.includes('octet-stream'))) {
+                        const blob = await res.blob();
+                        deliverGeneratedPdfFromBlob(blob, filename, `Ledger Report ${month}`);
+                        return;
+                    }
+                } catch(e) {
+                    console.warn(`PDF download fetch failed for ${url}:`, e);
+                }
+            }
+
+            showPopup("⚠️ Could not generate PDF. Please select a valid month.", true);
         }
 
         async function downloadTokenSlipPDF(customData = null) {
             let data = customData || currentTicketData || trackedTicketData;
-            if (!data) {
-                const mobInput = document.getElementById('track_mobile') ? document.getElementById('track_mobile').value.trim() : '';
+            if(!data) {
+                const mobInput = document.getElementById('tr_mobile') ? document.getElementById('tr_mobile').value : '';
                 if (mobInput) {
+                    showPopup("Fetching ticket data for " + mobInput + "...");
                     try {
                         const res = await apiFetch(`/patient/track/${encodeURIComponent(mobInput)}`);
-                        if (res.ok) data = await res.json();
-                    } catch (e) { console.warn(e); }
+                        if (res.ok) {
+                            const trackData = await res.json();
+                            if (trackData && trackData.patient_name) {
+                                data = trackData;
+                            }
+                        }
+                    } catch(e) {}
                 }
             }
-            if (!data || !data.token_no) return showPopup("No appointment token found.", true);
+
+            if(!data) return showPopup("No active appointment token found to generate PDF!", true);
 
             showPopup(`📄 Generating PDF Slip for Token #${data.token_no}...`);
-            const query = `mobile=${encodeURIComponent(data.mobile || '')}&token_no=${encodeURIComponent(data.token_no)}&city=${encodeURIComponent(data.city || '')}&hospital_name=${encodeURIComponent(data.hospital_name || '')}&doctor_name=${encodeURIComponent(data.doctor_name || '')}&apt_id=${encodeURIComponent(data.apt_id || '')}`;
-            const filename = `Token_Slip_${data.token_no}.pdf`;
 
-            try {
-                const res = await apiFetch(`/patient/download-slip?${query}`);
-                const contentType = (res.headers.get('content-type') || '').toLowerCase();
-                if (res.ok && contentType.includes('application/pdf')) {
-                    const blob = await res.blob();
-                    deliverGeneratedPdfFromBlob(blob, filename, `Token Slip #${data.token_no}`);
-                    return;
-                }
-            } catch (e) { console.warn('Server token PDF failed:', e); }
-
+            // Primary: Instant Client-Side jsPDF Engine
             const jsPDFClass = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
             if (jsPDFClass) {
-                try { await generateClientTokenPdf(data); return; }
-                catch (e) { console.error(e); }
+                generateClientTokenPdf(data);
+                return;
             }
-            showPopup("PDF generation failed. Please check your internet connection and backend deployment.", true);
-        }
 
+            // Fallback: server fetch with timeout
+            const query = `mobile=${encodeURIComponent(data.mobile||'')}&token_no=${data.token_no||''}&city=${encodeURIComponent(data.city||'')}&hospital_name=${encodeURIComponent(data.hospital_name||'')}&doctor_name=${encodeURIComponent(data.doctor_name||'')}&apt_id=${encodeURIComponent(data.apt_id||'')}`;
+            const filename = `Token_Slip_${data.token_no}.pdf`;
+
+            const candidateUrls = [`${API_URL}/patient/download-slip?${query}`];
+
+            for (let url of candidateUrls) {
+                try {
+                    const res = await fetch(url, {credentials:'omit'});
+                    const contentType = res.headers.get('content-type') || '';
+                    if (res.ok && (contentType.includes('application/pdf') || contentType.includes('octet-stream'))) {
+                        const blob = await res.blob();
+                        deliverGeneratedPdfFromBlob(blob, filename, `Token #${data.token_no} Slip`);
+                        return;
+                    }
+                } catch(e) {
+                    console.warn(`PDF slip download fetch failed for ${url}:`, e);
+                }
+            }
+
+            // Open Modal Fallback
+            openTokenSlipModal(data);
+        }
     </script>
-</body>
+<script>async function checkTestPayment(){const ref=document.getElementById('payment-reference').value;if(!ref)return;const r=await apiFetch('/v2/payment/status/'+encodeURIComponent(ref));const d=await r.json();document.getElementById('payment-state').textContent=r.ok?(d.state==='confirmed'?'Paid token #'+d.token_no:d.state==='review'?'Payment needs manual review': 'Payment status: '+d.state):String(d.detail||'Unable to check');}</script><script>
+const indiaStates=['Andaman and Nicobar Islands','Andhra Pradesh','Arunachal Pradesh','Assam','Bihar','Chandigarh','Chhattisgarh','Dadra and Nagar Haveli and Daman and Diu','Delhi','Goa','Gujarat','Haryana','Himachal Pradesh','Jammu and Kashmir','Jharkhand','Karnataka','Kerala','Ladakh','Lakshadweep','Madhya Pradesh','Maharashtra','Manipur','Meghalaya','Mizoram','Nagaland','Odisha','Puducherry','Punjab','Rajasthan','Sikkim','Tamil Nadu','Telangana','Tripura','Uttar Pradesh','Uttarakhand','West Bengal'];
+for(const id of ['sb_city','rec_city','h_city'])for(const st of indiaStates)document.getElementById(id+'_state').add(new Option(st,st));
+async function stateChanged(id){if(id==='h_city')return;document.getElementById(id).value='';const r=await apiFetch('/meta/cities?state='+encodeURIComponent(document.getElementById(id+'_state').value));const a=await r.json();const dl=document.getElementById(id==='sb_city'?'cities-dl':'rec-cities-dl');dl.replaceChildren();if(Array.isArray(a))for(const c of a){const o=document.createElement('option');o.value=c;dl.append(o);}for(const suffix of ['hospital','doctor']){const e=document.getElementById((id==='sb_city'?'sb_':'rec_')+suffix);if(e)e.replaceChildren(new Option('Select '+suffix,''));}}
+</script></body>
 </html>

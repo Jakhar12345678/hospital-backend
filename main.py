@@ -2,8 +2,9 @@ import os
 import io
 import json
 import datetime
+import time
 from typing import List, Dict, Optional, Any, Union
-from fastapi import FastAPI, HTTPException, status, Query, Body
+from fastapi import Request, FastAPI, HTTPException, status, Query, Body
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse, FileResponse
@@ -33,14 +34,6 @@ except ImportError:
 
 app = FastAPI(title="Hospital Mega App", version="3.0.0")
 
-# Lightweight health-check endpoint for external uptime monitors.
-# NOTE: This endpoint alone cannot prevent Render Free from sleeping;
-# an external monitor must request it periodically.
-@app.get("/api/health")
-@app.get("/health")
-async def health_check():
-    return {"status": "ok", "service": "zivo-backend", "timestamp": datetime.datetime.utcnow().isoformat() + "Z"}
-
 # Enable CORS for all origins
 app.add_middleware(
     CORSMiddleware,
@@ -51,17 +44,19 @@ app.add_middleware(
 )
 
 # Mongo DB Connection Configuration
-MONGO_DETAILS = os.environ.get("MONGO_URI") or os.environ.get("MONGODB_URI") or "mongodb+srv://praveen:praveen123@cluster0.mongodb.net/hospital_master_db?retryWrites=true&w=majority"
+MONGO_DETAILS = os.environ.get("MONGO_URL") or os.environ.get("MONGODB_URI") or os.environ.get("MONGO_URI")
 
 client = None
 db = None
 
-if HAS_MOTOR:
+if HAS_MOTOR and MONGO_DETAILS:
     try:
-        client = AsyncIOMotorClient(MONGO_DETAILS, serverSelectionTimeoutMS=3000)
-        db = client.hospital_master_db
+        client = AsyncIOMotorClient(MONGO_DETAILS, serverSelectionTimeoutMS=5000)
+        db = client["hospital_master_db"]
     except Exception as e:
         print("AsyncIOMotorClient connection warning:", e)
+else:
+    print("MONGO_URL/MONGODB_URI/MONGO_URI is not configured; MongoDB is unavailable.")
 
 # In-Memory Backup Storage
 mem_db = {
@@ -124,7 +119,8 @@ mem_db = {
     "appointments": [],
     "counters": {},
     "active_tokens": {},
-    "emergencies": {}
+    "emergencies": {},
+    "doctor_statuses": {}
 }
 
 # Schemas
@@ -139,16 +135,31 @@ class WeeklyOPD(BaseModel):
 
 class HospitalModel(BaseModel):
     state: str = ""
+    linked_account_id: str = ""
+    email: str = ""
+    contact_name: str = ""
+    bank_account: str = ""
+    bank_ifsc: str = ""
+    bank_holder: str = ""
     city: str
     name: str
     mobile: str
-    password: str = ""
-    location: str = ""
-    map_url: str = ""
-    rghs: bool = False
-    pmjay: bool = False
+    password: str
+    location: Optional[str] = ""
+    map_url: Optional[str] = ""
+
+class HospitalUpdateModel(BaseModel):
+    state: Optional[str] = None
+    linked_account_id: Optional[str] = None
+    city: Optional[str] = None
+    name: Optional[str] = None
+    mobile: Optional[str] = None
+    password: Optional[str] = None
+    location: Optional[str] = None
+    map_url: Optional[str] = None
 
 class DoctorModel(BaseModel):
+    opd_fees: int = Field(default=200, ge=0)
     hospital_name: str
     city: str
     name: str
@@ -186,198 +197,121 @@ def fix_id(item):
 
 @app.get("/api/meta/cities")
 @app.get("/meta/cities")
-async def get_cities():
-    if db is not None:
-        try:
-            cities = await db.hospitals.distinct("city")
-            if cities:
-                return [c.capitalize() if isinstance(c, str) else c for c in cities]
-        except Exception:
-            pass
-    raw_cities = list(set(h["city"] for h in mem_db["hospitals"]))
-    return [c.capitalize() for c in raw_cities]
+async def get_cities(state: Optional[str] = None):
+    q = dict(PUBLIC)
+    if state: q['state'] = exact(state)
+    return sorted({str(c).capitalize() for c in await require_db().hospitals.distinct('city',q) if c})
 
-@app.get("/api/meta/hospitals")
-@app.get("/meta/hospitals")
-async def get_hospitals(city: str):
-    clean_city = city.lower().strip()
-    if db is not None:
-        try:
-            hospitals = await db.hospitals.find({"city": clean_city}).to_list(100)
-            if hospitals:
-                return [fix_id(h) for h in hospitals]
-        except Exception:
-            pass
-    filtered = [fix_id(h) for h in mem_db["hospitals"] if h["city"] == clean_city]
-    return filtered
+import re, hmac
+PUBLIC = {'approval_status': {'$nin': ['pending','rejected']}}
+def exact(value): return {'$regex': '^'+re.escape(value.strip())+'$', '$options':'i'}
+def require_db():
+    if db is None: raise HTTPException(503,'MongoDB unavailable')
+    return db
 
-@app.get("/api/meta/doctors")
-@app.get("/meta/doctors")
-async def get_doctors(city: str, hospital_name: str):
-    clean_city = city.lower().strip()
-    clean_hosp = hospital_name.strip()
-    if db is not None:
-        try:
-            doctors = await db.doctors.find({"city": clean_city, "hospital_name": clean_hosp}).to_list(100)
-            if doctors:
-                return [fix_id(d) for d in doctors]
-        except Exception:
-            pass
-    filtered = [
-        fix_id(d) for d in mem_db["doctors"] 
-        if d["city"] == clean_city and (clean_hosp.lower() in d["hospital_name"].lower() or d["hospital_name"].lower() in clean_hosp.lower())
-    ]
-    return filtered
-
-@app.get("/api/meta/hospitals/all")
-@app.get("/meta/hospitals/all")
-async def get_all_hospitals():
-    records = []
-    if db is not None:
-        try:
-            records = await db.hospitals.find({}).to_list(1000)
-            if records:
-                safe = [fix_id(h) for h in records]
-                for h in safe: h.pop("password", None)
-                return safe
-        except Exception as e:
-            print("Mongo get_all_hospitals:", e)
-    safe = [fix_id(h) for h in mem_db["hospitals"]]
-    for h in safe: h.pop("password", None)
-    return safe
-
-# Also support legacy /api/hospitals & /api/doctors for full compatibility
-@app.get("/api/hospitals")
-@app.get("/hospitals")
-async def get_hospitals_legacy(city: Optional[str] = None):
-    if not city:
-        if db is not None:
-            try:
-                hospitals = await db.hospitals.find({}).to_list(100)
-                if hospitals: return [fix_id(h) for h in hospitals]
-            except Exception: pass
-        return [fix_id(h) for h in mem_db["hospitals"]]
-    return await get_hospitals(city)
-
-@app.get("/api/doctors")
-@app.get("/doctors")
-async def get_doctors_legacy(city: Optional[str] = None, hospital_name: Optional[str] = None):
-    if city and hospital_name:
-        return await get_doctors(city, hospital_name)
-    if db is not None:
-        try:
-            doctors = await db.doctors.find({}).to_list(100)
-            if doctors: return [fix_id(d) for d in doctors]
-        except Exception: pass
-    return [fix_id(d) for d in mem_db["doctors"]]
-
-@app.post("/api/hospital/register")
-@app.post("/hospital/register")
+def public_hospital(h):
+    return {k:v for k,v in fix_id(h).items() if k not in ('password','linked_account_id','security_pin')}
+def id_query(value):
+    try: return {'$or':[{'_id':ObjectId(value)},{'_id':value}]}
+    except Exception: return {'_id':value}
+async def hospital_auth(request, city, name):
+    h=await require_db().hospitals.find_one({'city':exact(city),'name':exact(name)})
+    pin=request.headers.get('X-Hospital-Pin','')
+    if not h or not pin or not hmac.compare_digest(str(h.get('password','')),pin): raise HTTPException(403,'Invalid hospital security PIN')
+    return h
+@app.get('/api/meta/states')
+async def states():
+    return sorted({str(x) for x in await require_db().hospitals.distinct('state',PUBLIC) if x})
+@app.get('/api/meta/hospitals')
+@app.get('/meta/hospitals')
+@app.get('/api/hospitals')
+@app.get('/hospitals')
+async def get_hospitals(city: Optional[str]=None,state: Optional[str]=None):
+    q=dict(PUBLIC)
+    if city: q['city']=exact(city)
+    if state: q['state']=exact(state)
+    return [public_hospital(h) for h in await require_db().hospitals.find(q).to_list(None)]
+@app.get('/api/meta/doctors')
+@app.get('/meta/doctors')
+@app.get('/api/doctors')
+@app.get('/doctors')
+async def get_doctors(request: Request,city: Optional[str]=None,hospital_name: Optional[str]=None,include_pending:bool=False):
+    d=require_db(); q={}
+    if city: q['city']=exact(city)
+    if hospital_name: q['hospital_name']=exact(hospital_name)
+    if include_pending and city and hospital_name: await hospital_auth(request,city,hospital_name)
+    else:
+        hs=await d.hospitals.find(PUBLIC).to_list(None)
+        q['$or']=[{'city':exact(h['city']),'hospital_name':exact(h['name'])} for h in hs] or [{'_id':None}]
+    return [fix_id(x) for x in await d.doctors.find(q).to_list(None)]
+@app.post('/api/hospital/register')
+@app.post('/hospital/register')
 async def register_hospital(hospital: HospitalModel):
-    hospital_dict = hospital.model_dump()
-    hospital_dict["city"] = hospital_dict["city"].lower().strip()
-    hospital_dict["state"] = hospital_dict.get("state", "").strip().title()
-    
-    if db is not None:
-        try:
-            existing = await db.hospitals.find_one({"mobile": hospital.mobile})
-            if existing:
-                raise HTTPException(status_code=400, detail="Mobile already registered!")
-            result = await db.hospitals.insert_one(hospital_dict)
-            return {"status": "success", "id": str(result.inserted_id)}
-        except HTTPException:
-            raise
-        except Exception as e:
-            print("Mongo error on register_hospital:", e)
-
-    # In-memory fallback
-    for h in mem_db["hospitals"]:
-        if h.get("mobile") == hospital.mobile:
-            raise HTTPException(status_code=400, detail="Mobile already registered!")
-    hospital_dict["_id"] = f"hosp_{int(datetime.datetime.now().timestamp() * 1000)}"
-    mem_db["hospitals"].append(hospital_dict)
-    return {"status": "success", "id": hospital_dict["_id"]}
-
-@app.put("/api/hospital/update/{hospital_id}")
-@app.put("/hospital/update/{hospital_id}")
-async def update_hospital(hospital_id: str, hospital: HospitalModel):
-    data = hospital.model_dump()
-    data["city"] = data["city"].strip().lower()
-    data["state"] = data.get("state", "").strip().title()
-    if not data.get("password"):
-        data.pop("password", None)
-    updated = False
-    if db is not None:
-        try:
-            target = {"_id": ObjectId(hospital_id)} if ObjectId is not str else {"_id": hospital_id}
-            result = await db.hospitals.update_one(target, {"$set": data})
-            updated = result.modified_count > 0 or result.matched_count > 0
-        except Exception as e:
-            print("Mongo update hospital:", e)
-    if not updated:
-        for h in mem_db["hospitals"]:
-            if str(h.get("_id", h.get("id"))) == str(hospital_id):
-                h.update(data)
-                updated = True
-                break
-    if not updated:
-        raise HTTPException(status_code=404, detail="Hospital not found")
-    return {"status": "success", "message": "Hospital details updated"}
-
-@app.post("/api/doctor/add")
-@app.post("/doctor/add")
-async def add_doctor(doctor: DoctorModel):
-    doc_dict = doctor.model_dump()
-    doc_dict["city"] = doc_dict["city"].lower().strip()
-    
-    if db is not None:
-        try:
-            await db.doctors.insert_one(doc_dict)
-            return {"status": "success", "message": f"Doctor {doctor.name} added/updated!"}
-        except Exception as e:
-            print("Mongo error on add_doctor:", e)
-
-    doc_dict["_id"] = f"doc_{int(datetime.datetime.now().timestamp() * 1000)}"
-    mem_db["doctors"].append(doc_dict)
-    return {"status": "success", "message": f"Doctor {doctor.name} added/updated!"}
-
-@app.put("/api/doctor/update/{doctor_id}")
-@app.put("/doctor/update/{doctor_id}")
-async def update_doctor(doctor_id: str, doctor: DoctorModel):
-    doc_dict = doctor.model_dump()
-    doc_dict["city"] = doc_dict["city"].lower().strip()
-    
-    if db is not None:
-        try:
-            await db.doctors.update_one({"_id": ObjectId(doctor_id)}, {"$set": doc_dict})
-            return {"status": "success", "message": "Doctor updated successfully!"}
-        except Exception as e:
-            print("Mongo error update_doctor:", e)
-
-    for d in mem_db["doctors"]:
-        if str(d.get("_id")) == str(doctor_id) or str(d.get("id")) == str(doctor_id):
-            d.update(doc_dict)
-            return {"status": "success", "message": "Doctor updated successfully!"}
-    return {"status": "success", "message": "Doctor updated successfully!"}
-
-@app.delete("/api/doctor/delete/{doctor_id}")
-@app.delete("/doctor/delete/{doctor_id}")
-async def delete_doctor(doctor_id: str):
-    if db is not None:
-        try:
-            await db.doctors.delete_one({"_id": ObjectId(doctor_id)})
-            return {"status": "success", "message": "Doctor deleted successfully!"}
-        except Exception as e:
-            print("Mongo error delete_doctor:", e)
-
-    mem_db["doctors"] = [d for d in mem_db["doctors"] if str(d.get("_id")) != str(doctor_id) and str(d.get("id")) != str(doctor_id)]
-    return {"status": "success", "message": "Doctor deleted successfully!"}
+    d=require_db(); h=hospital.model_dump(); h['city']=h['city'].strip().lower()
+    if not h['password']: raise HTTPException(400,'Security PIN required')
+    if h['linked_account_id'] and not re.fullmatch(r'acc_[A-Za-z0-9]+',h['linked_account_id']): raise HTTPException(400,'Invalid Razorpay linked account ID')
+    if await d.hospitals.find_one({'$or':[{'mobile':h['mobile']},{'city':exact(h['city']),'name':exact(h['name'])}]}): raise HTTPException(409,'Hospital already exists')
+    h['approval_status']='pending'
+    bank={k:h.pop(k,'') for k in ('bank_account','bank_ifsc','bank_holder')}
+    if not all(bank.values()) or not h['email'] or not h['contact_name']: raise HTTPException(400,'Bank and contact details required')
+    from payments import onboard
+    h['linked_account_id']=await onboard(h,bank)
+    r=await d.hospitals.insert_one(h); return {'status':'success','id':str(r.inserted_id)}
+@app.put('/api/hospital/update/{hospital_id}')
+@app.put('/hospital/update/{hospital_id}')
+async def update_hospital(hospital_id:str,hospital:HospitalUpdateModel,request:Request):
+    d=require_db(); h=await d.hospitals.find_one(id_query(hospital_id))
+    if not h: raise HTTPException(404,'Hospital not found')
+    await hospital_auth(request,h['city'],h['name']); u=hospital.model_dump(exclude_none=True,exclude_unset=True)
+    for k in ('city','name'):
+        if k in u and u[k].strip().lower()!=h[k].strip().lower(): raise HTTPException(400,'Identity changes require administrator migration')
+        u.pop(k,None)
+    if 'linked_account_id' in u and u['linked_account_id']!=h.get('linked_account_id',''):
+        if not re.fullmatch(r'acc_[A-Za-z0-9]+',u['linked_account_id']): raise HTTPException(400,'Invalid linked account')
+        u['approval_status']='pending'
+    if u: await d.hospitals.update_one({'_id':h['_id']},{'$set':u})
+    return {'status':'success'}
+@app.post('/api/doctor/add')
+@app.post('/doctor/add')
+async def add_doctor(doctor:DoctorModel,request:Request):
+    h=await hospital_auth(request,doctor.city,doctor.hospital_name); x=doctor.model_dump(); x.update(city=h['city'],hospital_name=h['name']); await require_db().doctors.insert_one(x); return {'status':'success'}
+@app.put('/api/doctor/update/{doctor_id}')
+@app.put('/doctor/update/{doctor_id}')
+async def update_doctor(doctor_id:str,doctor:DoctorModel,request:Request):
+    d=require_db(); old=await d.doctors.find_one(id_query(doctor_id))
+    if not old: raise HTTPException(404,'Doctor not found')
+    await hospital_auth(request,old['city'],old['hospital_name']); x=doctor.model_dump()
+    for k in ('city','hospital_name','name'):
+        if x[k].strip().lower()!=old[k].strip().lower(): raise HTTPException(400,'Identity changes require administrator migration')
+        x.pop(k)
+    await d.doctors.update_one({'_id':old['_id']},{'$set':x}); return {'status':'success'}
+@app.delete('/api/doctor/delete/{doctor_id}')
+@app.delete('/doctor/delete/{doctor_id}')
+async def delete_doctor(doctor_id:str,request:Request):
+    d=require_db(); old=await d.doctors.find_one(id_query(doctor_id))
+    if not old: raise HTTPException(404,'Doctor not found')
+    await hospital_auth(request,old['city'],old['hospital_name']); await d.doctors.delete_one({'_id':old['_id']}); return {'status':'success'}
+def admin_auth(request):
+    key=os.getenv('ZIVO_ADMIN_PASSWORD','')
+    if not key or not hmac.compare_digest(key,request.headers.get('X-Admin-Password','')): raise HTTPException(403,'Invalid admin password')
+@app.get('/admin.html')
+async def admin_page(): return FileResponse(os.path.join(os.path.dirname(__file__),'admin.html'))
+@app.get('/api/admin/hospitals')
+async def admin_list(request:Request):
+    admin_auth(request); return [dict(public_hospital(h),linked_account_id=h.get('linked_account_id','')) for h in await require_db().hospitals.find({}).to_list(None)]
+@app.post('/api/admin/hospitals/{hospital_id}/{decision}')
+async def admin_decide(hospital_id:str,decision:str,request:Request):
+    admin_auth(request)
+    if decision not in ('approved','rejected'): raise HTTPException(400,'Invalid decision')
+    r=await require_db().hospitals.update_one(id_query(hospital_id),{'$set':{'approval_status':decision}})
+    if not r.matched_count: raise HTTPException(404,'Hospital not found')
+    return {'status':'success'}
 
 # Helper functions for hospital-wide emergency and doctor status synchronization
 def check_is_emergency(norm_city: str, clean_hosp: str, clean_doc: str) -> bool:
     if not norm_city and not clean_hosp:
         return False
-    exact_key = f"{norm_city}_{clean_hosp}_{clean_doc}"
+    exact_key = payment_daily_key(norm_city,clean_hosp,clean_doc)
     hosp_key = f"{norm_city}_{clean_hosp}"
     if mem_db.get("emergencies") and (mem_db["emergencies"].get(exact_key) or mem_db["emergencies"].get(hosp_key)):
         return True
@@ -390,7 +324,7 @@ def check_is_emergency(norm_city: str, clean_hosp: str, clean_doc: str) -> bool:
 def check_is_doc_available(norm_city: str, clean_hosp: str, clean_doc: str) -> bool:
     if not norm_city and not clean_hosp:
         return True
-    exact_key = f"{norm_city}_{clean_hosp}_{clean_doc}"
+    exact_key = payment_daily_key(norm_city,clean_hosp,clean_doc)
     hosp_key = f"{norm_city}_{clean_hosp}"
     doc_statuses = mem_db.get("doctor_statuses", {})
     if exact_key in doc_statuses and doc_statuses[exact_key] is not None:
@@ -409,7 +343,7 @@ def check_is_doc_available(norm_city: str, clean_hosp: str, clean_doc: str) -> b
 def set_emergency_status(norm_city: str, clean_hosp: str, clean_doc: str, state: bool):
     if "emergencies" not in mem_db:
         mem_db["emergencies"] = {}
-    exact_key = f"{norm_city}_{clean_hosp}_{clean_doc}"
+    exact_key = payment_daily_key(norm_city,clean_hosp,clean_doc)
     hosp_key = f"{norm_city}_{clean_hosp}"
     mem_db["emergencies"][exact_key] = state
     mem_db["emergencies"][hosp_key] = state
@@ -421,7 +355,7 @@ def set_emergency_status(norm_city: str, clean_hosp: str, clean_doc: str, state:
 def set_doctor_availability_status(norm_city: str, clean_hosp: str, clean_doc: str, state: bool):
     if "doctor_statuses" not in mem_db:
         mem_db["doctor_statuses"] = {}
-    exact_key = f"{norm_city}_{clean_hosp}_{clean_doc}"
+    exact_key = payment_daily_key(norm_city,clean_hosp,clean_doc)
     hosp_key = f"{norm_city}_{clean_hosp}"
     mem_db["doctor_statuses"][exact_key] = state
     mem_db["doctor_statuses"][hosp_key] = state
@@ -436,21 +370,50 @@ def set_doctor_availability_status(norm_city: str, clean_hosp: str, clean_doc: s
     else:
         mem_db["doctors"].append({"id": f"doc_{int(time.time()*1000)}", "city": norm_city, "hospital_name": clean_hosp, "name": clean_doc or "General Doctor", "is_available": state})
 
+async def get_persisted_emergency(city: str, hospital_name: str, doctor_name: str) -> bool:
+    if db is not None:
+        try:
+            key = f"{city}_{hospital_name}_{doctor_name}"
+            doc = await db.emergencies.find_one({"id": key})
+            if doc is not None:
+                return bool(doc.get("active", False))
+            hosp_doc = await db.emergencies.find_one({"id": f"{city}_{hospital_name}"})
+            if hosp_doc is not None:
+                return bool(hosp_doc.get("active", False))
+        except Exception as e:
+            print("Mongo emergency lookup warning:", e)
+    return check_is_emergency(city, hospital_name, doctor_name)
+
+async def get_persisted_doctor_available(city: str, hospital_name: str, doctor_name: str) -> bool:
+    if db is not None:
+        try:
+            doc = await db.doctors.find_one({
+                "city": {"$regex": f"^{city}$", "$options": "i"},
+                "hospital_name": {"$regex": f"^{hospital_name}$", "$options": "i"},
+                "name": {"$regex": f"^{doctor_name}$", "$options": "i"}
+            })
+            if doc is not None and "is_available" in doc:
+                return bool(doc.get("is_available"))
+        except Exception as e:
+            print("Mongo doctor availability lookup warning:", e)
+    return check_is_doc_available(city, hospital_name, doctor_name)
+
 @app.post("/api/appointment/book")
 @app.post("/appointment/book")
 async def book_token(patient: PatientModel):
+    if not await require_db().hospitals.find_one(dict(PUBLIC,city=exact(patient.city),name=exact(patient.hospital_name))): raise HTTPException(403,"Hospital not approved")
     p_dict = patient.model_dump()
     norm_city = p_dict["city"].lower().strip()
     clean_hosp = p_dict["hospital_name"].lower().strip()
     clean_doc = p_dict["doctor_name"].lower().strip()
     p_dict["city"] = norm_city
     
-    now = datetime.datetime.now()
+    now = payment_india_now()
     today_date = now.strftime("%Y-%m-%d")
     p_dict["created_at"] = now.isoformat()
     p_dict["month_year"] = now.strftime("%Y-%m")
     p_dict["booking_date"] = today_date
-    key = f"{norm_city}_{p_dict['hospital_name']}_{p_dict['doctor_name']}"
+    key = payment_daily_key(norm_city,p_dict["hospital_name"],p_dict["doctor_name"])
 
     if db is not None:
         try:
@@ -468,8 +431,8 @@ async def book_token(patient: PatientModel):
                 )
 
             doctor = await db.doctors.find_one({"city": p_dict["city"], "hospital_name": p_dict["hospital_name"], "name": p_dict["doctor_name"]})
-            is_emergency = check_is_emergency(norm_city, clean_hosp, clean_doc)
-            is_avail = check_is_doc_available(norm_city, clean_hosp, clean_doc)
+            is_emergency = await get_persisted_emergency(norm_city, clean_hosp, clean_doc)
+            is_avail = await get_persisted_doctor_available(norm_city, clean_hosp, clean_doc)
 
             counter = await db.counters.find_one_and_update(
                 {"id": key}, {"$inc": {"seq": 1}}, upsert=True, return_document=True
@@ -482,7 +445,7 @@ async def book_token(patient: PatientModel):
             await db.appointments.insert_one(p_dict)
 
             active_token_doc = await db.active_tokens.find_one({"id": key})
-            current_live = active_token_doc["current"] if active_token_doc else 1
+            current_live = active_token_doc["current"] if active_token_doc else 0
 
             waiting_count = max(0, token_no - current_live)
             avg_t = int(doctor.get("avg_time_per_patient", 5)) if doctor else 5
@@ -522,7 +485,7 @@ async def book_token(patient: PatientModel):
     p_dict["_id"] = f"apt_{int(now.timestamp() * 1000)}"
     mem_db["appointments"].append(p_dict)
 
-    current_live = mem_db["active_tokens"].get(key, 1) or mem_db["active_tokens"].get(f"{norm_city}_{clean_hosp}", 1)
+    current_live = mem_db["active_tokens"].get(key, 0) or mem_db["active_tokens"].get(f"{norm_city}_{clean_hosp}", 0)
     is_emergency = check_is_emergency(norm_city, clean_hosp, clean_doc)
     is_avail = check_is_doc_available(norm_city, clean_hosp, clean_doc)
 
@@ -557,13 +520,13 @@ async def track_patient(mobile: str):
                 clean_hosp = patient.get("hospital_name", "").lower().strip()
                 clean_doc = patient.get("doctor_name", "").lower().strip()
 
-                is_emergency = check_is_emergency(norm_city, clean_hosp, clean_doc)
-                is_avail = check_is_doc_available(norm_city, clean_hosp, clean_doc)
+                is_emergency = await get_persisted_emergency(norm_city, clean_hosp, clean_doc)
+                is_avail = await get_persisted_doctor_available(norm_city, clean_hosp, clean_doc)
 
                 doctor = await db.doctors.find_one({"city": patient["city"], "hospital_name": patient["hospital_name"], "name": patient["doctor_name"]})
-                key = f"{norm_city}_{clean_hosp}_{clean_doc}"
+                key = payment_daily_key(norm_city,clean_hosp,clean_doc)
                 active_token_doc = await db.active_tokens.find_one({"id": key})
-                current_live = active_token_doc["current"] if active_token_doc else 1
+                current_live = active_token_doc["current"] if active_token_doc else 0
 
                 waiting_count = max(0, patient["token_no"] - current_live)
                 avg_t = int(doctor.get("avg_time_per_patient", 5)) if doctor else 5
@@ -605,8 +568,8 @@ async def track_patient(mobile: str):
     is_emergency = check_is_emergency(norm_city, clean_hosp, clean_doc)
     is_avail = check_is_doc_available(norm_city, clean_hosp, clean_doc)
 
-    key = f"{norm_city}_{clean_hosp}_{clean_doc}"
-    current_live = mem_db["active_tokens"].get(key, 1) or mem_db["active_tokens"].get(f"{norm_city}_{clean_hosp}", 1)
+    key = payment_daily_key(norm_city,clean_hosp,clean_doc)
+    current_live = mem_db["active_tokens"].get(key, 0) or mem_db["active_tokens"].get(f"{norm_city}_{clean_hosp}", 0)
     
     doc = next((d for d in mem_db["doctors"] if d.get("city", "").lower() == norm_city and clean_hosp in d.get("hospital_name", "").lower()), None)
     avg_t = int(doc.get("avg_time_per_patient", 5)) if doc else 5
@@ -698,15 +661,17 @@ async def load_reception(auth: AuthReceptionModel):
             if hosp and hosp.get("password") and hosp.get("password") != auth.password:
                 raise HTTPException(status_code=401, detail="Invalid Credentials!")
 
-            tokens = await db.appointments.find({"city": clean_city, "hospital_name": clean_hosp, "doctor_name": clean_doc}).to_list(500)
-            key = f"{clean_city}_{clean_hosp}_{clean_doc}"
+            tokens = await db.appointments.find({"city": clean_city, "hospital_name": clean_hosp, "doctor_name": clean_doc,"booking_date":payment_today()}).to_list(500)
+            key = payment_daily_key(clean_city,clean_hosp,clean_doc)
             active_token_doc = await db.active_tokens.find_one({"id": key})
-            current_live = active_token_doc["current"] if active_token_doc else 1
+            current_live = active_token_doc["current"] if active_token_doc else 0
 
-            is_emergency = check_is_emergency(clean_city, clean_hosp_l, clean_doc_l)
-            is_avail = check_is_doc_available(clean_city, clean_hosp_l, clean_doc_l)
+            emergency_doc = await db.emergencies.find_one({"id": key})
+            hospital_emergency_doc = await db.emergencies.find_one({"id": f"{clean_city}_{clean_hosp_l}"})
+            is_emergency = bool((emergency_doc or hospital_emergency_doc or {}).get("active", False))
 
             doctor = await db.doctors.find_one({"city": clean_city, "hospital_name": clean_hosp, "name": clean_doc})
+            is_avail = bool(doctor.get("is_available", True)) if doctor else check_is_doc_available(clean_city, clean_hosp_l, clean_doc_l)
             doc_fees = int(doctor.get("opd_fees", 200)) if doctor else 200
 
             return {
@@ -723,8 +688,8 @@ async def load_reception(auth: AuthReceptionModel):
 
     # In-memory fallback
     tokens = [fix_id(a) for a in mem_db["appointments"] if a["city"] == clean_city and clean_hosp_l in a["hospital_name"].lower() and clean_doc_l in a["doctor_name"].lower()]
-    key = f"{clean_city}_{clean_hosp}_{clean_doc}"
-    current_live = mem_db["active_tokens"].get(key, 1) or mem_db["active_tokens"].get(f"{clean_city}_{clean_hosp_l}", 1)
+    key = payment_daily_key(clean_city,clean_hosp,clean_doc)
+    current_live = mem_db["active_tokens"].get(key, 0) or mem_db["active_tokens"].get(f"{clean_city}_{clean_hosp_l}", 0)
     
     is_emergency = check_is_emergency(clean_city, clean_hosp_l, clean_doc_l)
     is_avail = check_is_doc_available(clean_city, clean_hosp_l, clean_doc_l)
@@ -762,7 +727,7 @@ async def reception_action(
     clean_doc = doc_val.strip()
     clean_hosp_l = clean_hosp.lower()
     clean_doc_l = clean_doc.lower()
-    key = f"{clean_city}_{clean_hosp_l}_{clean_doc_l}"
+    key = payment_daily_key(clean_city,clean_hosp_l,clean_doc_l)
 
     if db is not None:
         try:
@@ -777,17 +742,12 @@ async def reception_action(
                     "hospital_name": {"$regex": clean_hosp_l, "$options": "i"},
                     "doctor_name": {"$regex": clean_doc_l, "$options": "i"},
                     "token_no": {"$gte": start_search},
-                    "status": "Paid"
+                    "status": "Paid", "booking_date":payment_today()
                 }, sort=[("token_no", 1)])
 
                 if not next_paid:
-                    next_paid = await db.appointments.find_one({
-                        "city": {"$regex": f"^{clean_city}$", "$options": "i"},
-                        "hospital_name": {"$regex": clean_hosp_l, "$options": "i"},
-                        "token_no": {"$gte": start_search}
-                    }, sort=[("token_no", 1)])
-
-                next_num = next_paid["token_no"] if next_paid else start_search
+                    return {"status":"success","live_ongoing":start_search-1,"message":"No more paid tokens today"}
+                next_num = next_paid["token_no"]
                 await db.active_tokens.update_one({"id": key}, {"$set": {"current": next_num}}, upsert=True)
                 mem_db["active_tokens"][key] = next_num
                 mem_db["active_tokens"][f"{clean_city}_{clean_hosp_l}"] = next_num
@@ -845,6 +805,7 @@ async def reception_action(
                     {
                         "city": {"$regex": f"^{clean_city}$", "$options": "i"},
                         "hospital_name": {"$regex": clean_hosp_l, "$options": "i"},
+                        "doctor_name": {"$regex": clean_doc_l, "$options": "i"},
                         "$or": [{"token_no": tok_num}, {"token_no": str(token_val)}, {"_id": token_val}, {"id": token_val}]
                     },
                     {"$set": {"status": "Paid"}}
@@ -860,6 +821,7 @@ async def reception_action(
                     {
                         "city": {"$regex": f"^{clean_city}$", "$options": "i"},
                         "hospital_name": {"$regex": clean_hosp_l, "$options": "i"},
+                        "doctor_name": {"$regex": clean_doc_l, "$options": "i"},
                         "$or": [{"token_no": tok_num}, {"token_no": str(token_val)}, {"_id": token_val}, {"id": token_val}]
                     },
                     {"$set": {"status": "Cancelled"}}
@@ -874,8 +836,19 @@ async def reception_action(
     # In-memory fallback
     if act_val == "next":
         set_emergency_status(clean_city, clean_hosp_l, clean_doc_l, False)
-        cur_live = mem_db["active_tokens"].get(key, 1) or mem_db["active_tokens"].get(f"{clean_city}_{clean_hosp_l}", 1)
-        next_live = cur_live + 1
+        cur_live = mem_db["active_tokens"].get(key, 0) or mem_db["active_tokens"].get(f"{clean_city}_{clean_hosp_l}", 0)
+        candidates = [
+            a for a in mem_db["appointments"]
+            if a.get("city", "").lower() == clean_city
+            and clean_hosp_l in a.get("hospital_name", "").lower()
+            and clean_doc_l in a.get("doctor_name", "").lower()
+            and str(a.get("status", "")).lower() != "cancelled"
+            and isinstance(a.get("token_no"), (int, float))
+            and int(a.get("token_no")) > int(cur_live)
+        ]
+        if not candidates:
+            return {"status": "success", "live_ongoing": cur_live, "message": "No waiting token found."}
+        next_live = min(int(a["token_no"]) for a in candidates)
         mem_db["active_tokens"][key] = next_live
         mem_db["active_tokens"][f"{clean_city}_{clean_hosp_l}"] = next_live
         return {"status": "success", "live_ongoing": next_live, "message": f"Token #{next_live} Called!"}
@@ -914,51 +887,13 @@ async def reception_action(
 
     return {"status": "success", "message": "Action completed."}
 
-@app.get("/api/reports/ledger/data")
-@app.get("/reports/ledger/data")
-async def get_ledger_report_data(city: str = "", hospital_name: str = "", doctor_name: str = "", month: str = ""):
-    clean_city = city.strip().lower()
-    clean_hospital = hospital_name.strip().lower()
-    clean_doctor = doctor_name.strip().lower()
-    target_month = month.strip() or datetime.datetime.now().strftime("%Y-%m")
-    records = []
-    if db is not None:
-        try:
-            query = {}
-            if clean_city: query["city"] = {"$regex": f"^{clean_city}$", "$options": "i"}
-            if clean_hospital: query["hospital_name"] = {"$regex": f"^{clean_hospital}$", "$options": "i"}
-            if clean_doctor and clean_doctor != "all": query["doctor_name"] = {"$regex": f"^{clean_doctor}$", "$options": "i"}
-            query["$or"] = [{"month_year": target_month}, {"booking_date": {"$regex": f"^{target_month}"}}, {"created_at": {"$regex": f"^{target_month}"}}]
-            records = await db.appointments.find(query).sort("token_no", 1).to_list(2000)
-        except Exception as e:
-            print("Ledger data Mongo query:", e)
-    if not records:
-        records = [
-            a for a in mem_db["appointments"]
-            if (not clean_city or str(a.get("city","")).lower().strip() == clean_city)
-            and (not clean_hospital or str(a.get("hospital_name","")).lower().strip() == clean_hospital)
-            and (not clean_doctor or clean_doctor == "all" or str(a.get("doctor_name","")).lower().strip() == clean_doctor)
-            and (str(a.get("booking_date","")).startswith(target_month) or str(a.get("created_at","")).startswith(target_month) or a.get("month_year") == target_month)
-        ]
-    records = [fix_id(r) for r in records]
-    summary = {"total": len(records), "paid": sum(r.get("status")=="Paid" for r in records), "unpaid": sum(r.get("status")=="Unpaid" for r in records), "cancelled": sum(r.get("status")=="Cancelled" for r in records)}
-    return {"records": records, "summary": summary, "month": target_month}
-
-@app.api_route("/api/reception/download-pdf", methods=["GET", "POST"])
-@app.api_route("/reception/download-pdf", methods=["GET", "POST"])
-@app.api_route("/api/reports/ledger/pdf", methods=["GET", "POST"])
-async def download_monthly_pdf(
-    city: Optional[str] = Query(""), 
-    hospital_name: Optional[str] = Query(""), 
-    doctor_name: Optional[str] = Query(""), 
-    month: Optional[str] = Query("")
-):
+async def get_monthly_ledger_data(city: str, hospital_name: str, doctor_name: str, month: str):
     clean_city = (city or "").lower().strip()
     clean_hosp = (hospital_name or "").strip()
     clean_doc = (doctor_name or "").strip()
     clean_hosp_l = clean_hosp.lower()
     clean_doc_l = clean_doc.lower()
-    target_month = (month or "").strip() or datetime.datetime.now().strftime("%Y-%m")
+    target_month = (month or "").strip() or payment_india_now().strftime("%Y-%m")
 
     patients = []
     if db is not None:
@@ -979,7 +914,7 @@ async def download_monthly_pdf(
                 ]
             patients = await db.appointments.find(query).sort("token_no", 1).to_list(1000)
         except Exception as e:
-            print("Mongo error PDF query:", e)
+            print("Mongo error get_monthly_ledger_data:", e)
 
     if not patients:
         patients = [
@@ -987,9 +922,53 @@ async def download_monthly_pdf(
             if (not clean_city or clean_city in a.get("city", "").lower())
             and (not clean_hosp_l or clean_hosp_l in a.get("hospital_name", "").lower() or a.get("hospital_name", "").lower() in clean_hosp_l)
             and (not clean_doc_l or clean_doc_l == "all" or clean_doc_l in a.get("doctor_name", "").lower() or "general" in a.get("doctor_name", "").lower())
-            and (not target_month or a.get("booking_date", "").startswith(target_month) or a.get("created_at", "").startswith(target_month) or a.get("month_year") == target_month)
+            and (a.get("booking_date", "").startswith(target_month) or a.get("created_at", "").startswith(target_month) or a.get("month_year") == target_month)
         ]
 
+    # Never generate fake/sample patient records. Return only real database records.
+    return patients
+
+@app.get("/api/reports/ledger/data")
+@app.get("/reception/monthly-data")
+async def get_monthly_ledger_json(
+    city: Optional[str] = Query(""), 
+    hospital_name: Optional[str] = Query(""), 
+    doctor_name: Optional[str] = Query(""), 
+    month: Optional[str] = Query("")
+):
+    target_month = (month or "").strip() or payment_india_now().strftime("%Y-%m")
+    patients = await get_monthly_ledger_data(city, hospital_name, doctor_name, target_month)
+    total_count = len(patients)
+    paid_count = sum(1 for p in patients if p.get("status") == "Paid")
+    unpaid_count = sum(1 for p in patients if p.get("status") == "Unpaid")
+    cancelled_count = sum(1 for p in patients if p.get("status") == "Cancelled")
+    
+    return {
+        "status": "success",
+        "target_month": target_month,
+        "city": city or "Jaipur",
+        "hospital_name": hospital_name or "SMS Hospital",
+        "doctor_name": doctor_name or "All",
+        "summary": {
+            "total": total_count,
+            "paid": paid_count,
+            "unpaid": unpaid_count,
+            "cancelled": cancelled_count
+        },
+        "records": [fix_id(p) for p in patients]
+    }
+
+@app.api_route("/api/reception/download-pdf", methods=["GET", "POST"])
+@app.api_route("/reception/download-pdf", methods=["GET", "POST"])
+@app.api_route("/api/reports/ledger/pdf", methods=["GET", "POST"])
+async def download_monthly_pdf(
+    city: Optional[str] = Query(""), 
+    hospital_name: Optional[str] = Query(""), 
+    doctor_name: Optional[str] = Query(""), 
+    month: Optional[str] = Query("")
+):
+    target_month = (month or "").strip() or payment_india_now().strftime("%Y-%m")
+    patients = await get_monthly_ledger_data(city, hospital_name, doctor_name, target_month)
 
     total_count = len(patients)
     paid_count = sum(1 for p in patients if p.get("status") == "Paid")
@@ -1006,7 +985,7 @@ async def download_monthly_pdf(
         sub_title = ParagraphStyle('ReportSub', parent=styles['Normal'], fontSize=9, textColor=colors.HexColor('#475569'), leading=12, alignment=1)
         summary_style = ParagraphStyle('ReportSummary', parent=styles['Normal'], fontSize=9, textColor=colors.HexColor('#0f172a'), leading=14)
 
-        story.append(Paragraph(f"<b>{hospital_name or 'HOSPITAL'} - PATIENT APPOINTMENT LEDGER</b>", header_title))
+        story.append(Paragraph(f"<b>🏥 {hospital_name or 'HOSPITAL'} — PATIENT APPOINTMENT LEDGER</b>", header_title))
         story.append(Paragraph(f"Branch City: <b>{(city or 'All').upper()}</b> | Doctor: <b>{doctor_name or 'All'}</b> | Target Month: <b>{target_month}</b>", sub_title))
         story.append(Spacer(1, 10))
 
@@ -1028,9 +1007,9 @@ async def download_monthly_pdf(
                 b_time = p.get('booking_date', '') or p.get('created_at', 'N/A')[:10]
                 status_str = p.get('status', 'Unpaid')
                 if status_str == "Cancelled":
-                    status_str += " (Cancelled)"
+                    status_str += " ❌"
                 elif status_str == "Paid":
-                    status_str += " (Paid)"
+                    status_str += " ✅"
 
                 table_data.append([
                     tok_str,
@@ -1038,7 +1017,7 @@ async def download_monthly_pdf(
                     doc_info,
                     b_time,
                     status_str,
-                    f"Rs {p.get('opd_fees', 200)}"
+                    f"₹{p.get('opd_fees', 200)}"
                 ])
 
         t = Table(table_data, colWidths=[50, 180, 130, 80, 70, 50])
@@ -1076,6 +1055,11 @@ async def download_token_slip_pdf(
     city: Optional[str] = Query(""),
     hospital_name: Optional[str] = Query(""),
     doctor_name: Optional[str] = Query(""),
+    patient_name: Optional[str] = Query(""),
+    age: Optional[Union[int, str]] = Query(None),
+    gender: Optional[str] = Query(""),
+    address: Optional[str] = Query(""),
+    status: Optional[str] = Query(""),
     apt_id: Optional[str] = Query("")
 ):
     clean_mob = (mobile or "").strip()
@@ -1087,7 +1071,6 @@ async def download_token_slip_pdf(
     patient = None
     if db is not None:
         try:
-            q = {}
             if apt_id:
                 try:
                     patient = await db.appointments.find_one({"_id": ObjectId(apt_id)})
@@ -1108,20 +1091,14 @@ async def download_token_slip_pdf(
         ), None)
 
     if not patient:
-        patient = {
-            "token_no": tok_num or 1,
-            "patient_name": "Valued Patient",
-            "age": "30",
-            "gender": "N/A",
-            "mobile": clean_mob or "N/A",
-            "address": "Main City",
-            "hospital_name": hospital_name or "SMS Hospital",
-            "doctor_name": doctor_name or "Dr. Ramesh Sharma",
-            "city": city or "jaipur",
-            "status": "Paid",
-            "booking_date": datetime.datetime.now().strftime("%Y-%m-%d"),
-            "created_at": datetime.datetime.now().isoformat()
-        }
+        raise HTTPException(status_code=404, detail="Token slip not found in the database.")
+    else:
+        # Override with explicit query params if provided
+        if patient_name: patient["patient_name"] = patient_name
+        if age: patient["age"] = str(age)
+        if gender: patient["gender"] = gender
+        if address: patient["address"] = address
+        if status: patient["status"] = status
 
     norm_city = patient.get("city", "").lower().strip()
     p_hosp = patient.get("hospital_name", hospital_name or "Hospital").strip()
@@ -1197,7 +1174,7 @@ async def download_token_slip_pdf(
         exp_time_str = f"~{active_ahead * avg_t} Mins"
         queue_pos_str = f"#{active_ahead + 1} in Queue"
 
-    booking_date_str = patient.get("booking_date") or datetime.datetime.now().strftime("%Y-%m-%d")
+    booking_date_str = patient.get("booking_date") or payment_india_now().strftime("%Y-%m-%d")
     booking_time_str = patient.get("created_at", "")[11:16] if len(patient.get("created_at", "")) >= 16 else "10:00 AM"
 
     if HAS_REPORTLAB:
@@ -1284,8 +1261,17 @@ def read_root():
             return f.read()
     return "<h1>Hospital Mega App - FastAPI Backend Running</h1>"
 
+from zoneinfo import ZoneInfo
+def payment_india_now(): return datetime.datetime.now(ZoneInfo('Asia/Kolkata'))
+def payment_today(): return payment_india_now().date().isoformat()
+def payment_daily_key(city,hospital,doctor): return f"{city.strip().lower()}_{hospital.strip().lower()}_{doctor.strip().lower()}_{payment_today()}"
+from payments import install
+if db is not None: install(app,db,payment_today,payment_daily_key,payment_india_now)
+
 if __name__ == "__main__":
     import uvicorn
     # MUST run on port 3000 as required by container infrastructure
     port = int(os.environ.get("PORT", 3000))
     uvicorn.run("main:app", host="0.0.0.0", port=port, reload=True)
+
+
