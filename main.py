@@ -291,22 +291,29 @@ def admin_auth(request):
     key=os.getenv('ZIVO_ADMIN_PASSWORD','')
     if not key or not hmac.compare_digest(key,request.headers.get('X-Admin-Password','')): raise HTTPException(403,'Invalid admin password')
 @app.get('/admin.html')
-async def admin_page(): return FileResponse(os.path.join(os.path.dirname(__file__),'admin.html'))
+async def admin_page(): return FileResponse(os.path.join(os.path.dirname(__file__),'admin.html'),headers={'Cache-Control':'no-store'})
 @app.get('/api/admin/hospitals')
 async def admin_list(request:Request):
     from payments import admin_route_diagnostic
     admin_auth(request)
     return [dict(public_hospital(h),linked_account_id=h.get('linked_account_id',''),
-                 route_diagnostic=admin_route_diagnostic(h)) for h in await require_db().hospitals.find({}).to_list(None)]
+                 route_diagnostic=admin_route_diagnostic(h),
+                 route_can_retry=bool(h.get('route_consent') and not h.get('route_inflight')
+                     and h.get('route_status') != 'provider_reconciliation_required'))
+            for h in await require_db().hospitals.find({}).to_list(None)]
 @app.post('/api/admin/hospitals/{hospital_id}/{decision}')
 async def admin_decide(hospital_id:str,decision:str,request:Request):
     admin_auth(request)
     if decision not in ('approved','rejected','suspended','retry'): raise HTTPException(400,'Invalid decision')
     if decision == 'retry':
-        from payments import resume_route
+        from payments import resume_route, admin_route_diagnostic
         d=require_db(); h=await d.hospitals.find_one(id_query(hospital_id))
         if not h: raise HTTPException(404,'Hospital not found')
-        return {'route_status':await resume_route(d,h['_id'])}
+        state = await resume_route(d,h['_id'])
+        if state == 'processing':
+            return {'route_status':state,'route_diagnostic':None}
+        saved = await d.hospitals.find_one({'_id':h['_id']})
+        return {'route_status':state,'route_diagnostic':admin_route_diagnostic(saved or {})}
     r=await require_db().hospitals.update_one(id_query(hospital_id),{'$set':{'approval_status':decision}})
     if not r.matched_count: raise HTTPException(404,'Hospital not found')
     return {'status':'success'}

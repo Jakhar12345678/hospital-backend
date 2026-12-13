@@ -225,6 +225,7 @@ ROUTE_REASONS = {
     "rejected":"Razorpay rejected the request. Check the submitted details.",
     "uncertain":"Razorpay did not confirm the outcome. Verify in the Razorpay Dashboard before creating anything again.",
     "unavailable":"Razorpay did not return a usable response. Try checking again.",
+    "consent_required":"This saved hospital has no Route consent. Open Hospital > Edit, fill its payment details and accept Route terms before saving.",
     "missing_details":"Complete the hospital's onboarding details before retrying.",
 }
 ROUTE_FIELDS = frozenset({
@@ -275,7 +276,12 @@ def route_rejection(response):
 def admin_route_diagnostic(h):
     record = h.get("route_diagnostic")
     if not isinstance(record,dict):
-        return None
+        if h.get("route_inflight") in ROUTE_STAGES:
+            record = {"stage":h["route_inflight"],"reason":"uncertain"}
+        elif not h.get("route_consent") and not h.get("bank_submitted"):
+            record = {"stage":"linked_account_id","reason":"consent_required"}
+        else:
+            return None
     stage, reason = record.get("stage"), record.get("reason")
     if not isinstance(stage,str) or not isinstance(reason,str) or stage not in ROUTE_STAGES or reason not in ROUTE_REASONS:
         return None
@@ -373,7 +379,13 @@ async def resume_route(db, hospital_id):
         stored_error = h.get("route_diagnostic")
         if isinstance(stored_error,dict) and stored_error.get("reason") == "duplicate_email" and not h.get("linked_account_id"):
             return "provider_reconciliation_required"
-        if not h.get("route_consent"): return "consent_required"
+        if not h.get("route_consent"):
+            if not h.get("bank_submitted"):
+                await db.hospitals.update_one(selector,{"$set":{
+                    "route_status":"consent_required",
+                    "route_diagnostic":{"stage":"linked_account_id","reason":"consent_required"},
+                }})
+            return "consent_required"
         account = h.get("linked_account_id")
         if not account:
             address = {"street1":h["location"],"city":h["city"],"state":h["state"],"postal_code":h["postal_code"],"country":"IN"}
