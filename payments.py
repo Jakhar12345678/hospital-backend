@@ -209,22 +209,102 @@ def install(app, db, today, daily_key, india_now):
         return {'ticket':ticket,'state':p['state'],'token_no':p.get('token_no'),'settlement_status':p.get('settlement_status','unknown')}
 
 
+ROUTE_STAGES = {
+    "linked_account_id":"Create linked account",
+    "stakeholder_id":"Create stakeholder",
+    "product_id":"Request Route product",
+    "bank_details":"Submit settlement bank details",
+    "activation":"Check activation",
+}
+ROUTE_REASONS = {
+    "credentials_missing":"Razorpay keys are not configured on the server.",
+    "authentication":"Check the Razorpay API keys and their mode.",
+    "access":"Check Route / Marketplace API access for this Razorpay merchant.",
+    "duplicate_email":"Razorpay reports an existing account for this email. Verify it in the Razorpay Dashboard before proceeding.",
+    "reference_not_enabled":"Razorpay rejected the optional account reference.",
+    "rejected":"Razorpay rejected the request. Check the submitted details.",
+    "uncertain":"Razorpay did not confirm the outcome. Verify in the Razorpay Dashboard before creating anything again.",
+    "unavailable":"Razorpay did not return a usable response. Try checking again.",
+    "missing_details":"Complete the hospital's onboarding details before retrying.",
+}
+ROUTE_FIELDS = frozenset({
+    "reference_id","email","phone","type","legal_business_name","contact_name","business_type",
+    "profile.category","profile.subcategory","profile.addresses.registered.street1",
+    "profile.addresses.registered.city","profile.addresses.registered.state",
+    "profile.addresses.registered.postal_code","profile.addresses.registered.country",
+    "legal_info.pan","legal_info.gst","kyc.pan","product_name","tnc_accepted",
+    "settlements.account_number","settlements.ifsc_code","settlements.beneficiary_name",
+    "name","postal_code","state","city","pan","gst","ifsc_code","account_number","beneficiary_name",
+})
+
+
+class RouteError(HTTPException):
+    def __init__(self, status, reason, provider_status=None, field=None):
+        super().__init__(status, "Route request unavailable or requires review")
+        self.reason = reason
+        self.provider_status = provider_status
+        self.field = field
+
+
+def route_rejection(response):
+    # Inspect Razorpay text locally to classify known cases. Never store or
+    # return the raw text, which can contain an email, bank data or account ID.
+    try:
+        body = response.json()
+        error = body.get("error", {}) if isinstance(body, dict) else {}
+        if not isinstance(error, dict):
+            error = {}
+    except ValueError:
+        error = {}
+    description = str(error.get("description", ""))[:1500].lower()
+    field = error.get("field")
+    status = response.status_code
+    if status == 401 or "api key/secret" in description or "authentication failed" in description:
+        reason = "authentication"
+    elif status in (403, 404) or "marketplace feature" in description or "requested url was not found" in description:
+        reason = "access"
+    elif "route code support" in description or "account_code is not allowed" in description:
+        reason = "reference_not_enabled"
+    elif "email" in description and ("already exists" in description or "already in use" in description):
+        reason = "duplicate_email"
+    else:
+        reason = "rejected"
+    return RouteError(422, reason, status, field if isinstance(field,str) and field in ROUTE_FIELDS else None)
+
+
+def admin_route_diagnostic(h):
+    record = h.get("route_diagnostic")
+    if not isinstance(record,dict):
+        return None
+    stage, reason = record.get("stage"), record.get("reason")
+    if not isinstance(stage,str) or not isinstance(reason,str) or stage not in ROUTE_STAGES or reason not in ROUTE_REASONS:
+        return None
+    status, field = record.get("provider_status"), record.get("field")
+    return {
+        "stage":ROUTE_STAGES[stage], "message":ROUTE_REASONS[reason],
+        "provider_status":status if type(status) is int and 400 <= status <= 599 else None,
+        "field":field if isinstance(field,str) and field in ROUTE_FIELDS else None,
+    }
+
+
 async def route_request(method, path, payload=None):
     key = os.getenv("RAZORPAY_KEY_ID")
     secret = os.getenv("RAZORPAY_KEY_SECRET")
     if not key or not secret:
-        raise HTTPException(503,"Route credentials missing")
+        raise RouteError(503,"credentials_missing")
     try:
         async with httpx.AsyncClient(timeout=20,auth=(key,secret)) as client:
             response = await client.request(method,"https://api.razorpay.com/v2/"+path,json=payload)
-            response.raise_for_status()
-            return response.json()
-    except httpx.HTTPStatusError as exc:
-        if exc.response.status_code < 500:
-            raise HTTPException(422,"Route details require review") from None
-        raise HTTPException(502,"Provider outcome unknown") from None
+        if response.status_code in (400,401,403,404,422):
+            raise route_rejection(response)
+        if not 200 <= response.status_code < 300:
+            raise RouteError(502,"unavailable",response.status_code)
+        result = response.json()
+        if not isinstance(result,dict):
+            raise ValueError
+        return result
     except (httpx.RequestError,ValueError):
-        raise HTTPException(502,"Provider outcome unknown") from None
+        raise RouteError(502,"unavailable") from None
 
 async def activation(db,hospital):
     account = hospital.get("linked_account_id")
@@ -233,7 +313,7 @@ async def activation(db,hospital):
         return "incomplete"
     result = await route_request("GET",f"accounts/{account}/products/{product}")
     state = result.get("activation_status","unknown")
-    await db.hospitals.update_one({"_id":hospital["_id"]},{"$set":{"route_status":state}})
+    await db.hospitals.update_one({"_id":hospital["_id"]},{"$set":{"route_status":state},"$unset":{"route_diagnostic":""}})
     return state
 
 def validate_kyc(h):
@@ -263,39 +343,68 @@ async def resume_route(db, hospital_id):
     async def checkpoint(field,value):
         await db.hospitals.update_one(selector,{"$set":{field:value}})
         h[field] = value
+    stage = "linked_account_id"
     async def create_checkpoint(field,path,data):
+        nonlocal stage
+        stage = field
         # Persist the outstanding request before sending a non-idempotent create.
         await checkpoint("route_inflight",field)
         try:
             result = await route_request("POST",path,data)
-            value = result["id"]
+            value = result.get("id") if isinstance(result,dict) else None
+            prefix = {"linked_account_id":"acc_", "stakeholder_id":"sth_", "product_id":"(?:acc_prd_|prod_|pro_)"}[field]
+            if not isinstance(value,str) or not re.fullmatch(prefix+r"[A-Za-z0-9]+",value):
+                raise RouteError(502,"unavailable")
         except HTTPException as error:
             if error.status_code in (422,503):
                 await db.hospitals.update_one(selector,{"$unset":{"route_inflight":""}})
+                h.pop("route_inflight",None)
             raise
         await db.hospitals.update_one(selector,{"$set":{field:value},"$unset":{"route_inflight":""}})
+        h.pop("route_inflight",None)
         h[field] = value
         return value
     try:
         if h.get("route_inflight"):
             await checkpoint("route_status","provider_reconciliation_required")
+            if not admin_route_diagnostic(h):
+                await checkpoint("route_diagnostic",{"stage":h["route_inflight"],"reason":"uncertain"})
+            return "provider_reconciliation_required"
+        stored_error = h.get("route_diagnostic")
+        if isinstance(stored_error,dict) and stored_error.get("reason") == "duplicate_email" and not h.get("linked_account_id"):
             return "provider_reconciliation_required"
         if not h.get("route_consent"): return "consent_required"
         account = h.get("linked_account_id")
         if not account:
             address = {"street1":h["location"],"city":h["city"],"state":h["state"],"postal_code":h["postal_code"],"country":"IN"}
-            account = await create_checkpoint("linked_account_id","accounts",{**({"legal_info":{"pan":h["business_pan"],"gst":h["gst"]}} if h.get("business_pan") else {}),"type":"route","reference_id":str(hospital_id),"email":h["email"],"phone":h["mobile"],"legal_business_name":h["name"],"contact_name":h["contact_name"],"business_type":h["business_type"],"profile":{"category":"healthcare","subcategory":"clinic","addresses":{"registered":address}}})
+            # reference_id is optional and Razorpay gates it per merchant.
+            # Keep the internal hospital identifier only in our Mongo checkpoint.
+            account = await create_checkpoint("linked_account_id","accounts",{**({"legal_info":{"pan":h["business_pan"],"gst":h["gst"]}} if h.get("business_pan") else {}),"type":"route","email":h["email"],"phone":h["mobile"],"legal_business_name":h["name"],"contact_name":h["contact_name"],"business_type":h["business_type"],"profile":{"category":"healthcare","subcategory":"clinic","addresses":{"registered":address}}})
         base = "accounts/"+account
         if not h.get("stakeholder_id"):
             await create_checkpoint("stakeholder_id",base+"/stakeholders",{"name":h["contact_name"],"email":h["email"],**({"kyc":{"pan":h["owner_pan"]}} if h.get("owner_pan") else {})})
         if not h.get("product_id"):
             await create_checkpoint("product_id",base+"/products",{"product_name":"route","tnc_accepted":True})
         if not h.get("bank_submitted"):
+            stage = "bank_details"
             await route_request("PATCH",base+"/products/"+h["product_id"],{"settlements":{"account_number":h["bank_account"],"ifsc_code":h["bank_ifsc"],"beneficiary_name":h["bank_holder"]},"tnc_accepted":True})
             await db.hospitals.update_one(selector,{"$set":{"bank_submitted":True},"$unset":{"bank_account":"","bank_holder":"","bank_ifsc":"","business_pan":"","gst":"","owner_pan":""}})
+        stage = "activation"
         return await activation(db,h)
-    except (HTTPException,KeyError):
-        await checkpoint("route_status","requires_review")
-        return "requires_review"
+    except (HTTPException,KeyError) as error:
+        reason = error.reason if isinstance(error,RouteError) else (
+            "missing_details" if isinstance(error,KeyError) else
+            "rejected" if error.status_code == 422 else "unavailable"
+        )
+        ambiguous = bool(h.get("route_inflight"))
+        if ambiguous:
+            reason = "uncertain"
+        reconcile = ambiguous or (stage == "linked_account_id" and reason == "duplicate_email")
+        state = "provider_reconciliation_required" if reconcile else "requires_review"
+        await db.hospitals.update_one(selector,{"$set":{"route_status":state,"route_diagnostic":{
+            "stage":stage, "reason":reason, "provider_status":getattr(error,"provider_status",None),
+            "field":getattr(error,"field",None),
+        }}})
+        return state
     finally:
         await db.hospitals.update_one(selector,{"$unset":{"route_lock":"","route_until":""}})

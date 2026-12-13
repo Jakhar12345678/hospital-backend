@@ -191,7 +191,7 @@ def require_db():
     return db
 
 def public_hospital(h):
-    return {k:v for k,v in fix_id(h).items() if k not in ('password','linked_account_id','security_pin','bank_account','bank_ifsc','bank_holder','owner_pan','business_pan','gst','route_lock','route_inflight','route_until','email','contact_name','product_id','stakeholder_id')}
+    return {k:v for k,v in fix_id(h).items() if k not in ('password','linked_account_id','security_pin','bank_account','bank_ifsc','bank_holder','owner_pan','business_pan','gst','route_lock','route_inflight','route_until','route_diagnostic','email','contact_name','product_id','stakeholder_id')}
 def id_query(value):
     try: return {'$or':[{'_id':ObjectId(value)},{'_id':value}]}
     except Exception: return {'_id':value}
@@ -294,7 +294,10 @@ def admin_auth(request):
 async def admin_page(): return FileResponse(os.path.join(os.path.dirname(__file__),'admin.html'))
 @app.get('/api/admin/hospitals')
 async def admin_list(request:Request):
-    admin_auth(request); return [dict(public_hospital(h),linked_account_id=h.get('linked_account_id','')) for h in await require_db().hospitals.find({}).to_list(None)]
+    from payments import admin_route_diagnostic
+    admin_auth(request)
+    return [dict(public_hospital(h),linked_account_id=h.get('linked_account_id',''),
+                 route_diagnostic=admin_route_diagnostic(h)) for h in await require_db().hospitals.find({}).to_list(None)]
 @app.post('/api/admin/hospitals/{hospital_id}/{decision}')
 async def admin_decide(hospital_id:str,decision:str,request:Request):
     admin_auth(request)
