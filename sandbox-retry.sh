@@ -51,7 +51,7 @@ extra='''    location = /zivo-sandbox-webhook {
         access_log off;
         proxy_pass http://127.0.0.1:8014/zivo-sandbox-webhook;
     }
-    location ~ ^/zivo-sandbox/[a-f0-9]{40}(/start|/status)?$ {
+    location ^~ /zivo-sandbox/ {
         client_max_body_size 8k;
         access_log off;
         proxy_pass http://127.0.0.1:8014;
