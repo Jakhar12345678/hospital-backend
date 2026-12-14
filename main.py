@@ -85,6 +85,7 @@ class HospitalModel(BaseModel):
     owner_pan: str = ""
     business_type: str = ""
     postal_code: str = ""
+    address_line2: str = Field(default="", max_length=100)
     route_consent: bool = False
     state: str = ""
     linked_account_id: str = ""
@@ -107,6 +108,7 @@ class HospitalUpdateModel(BaseModel):
     bank_ifsc: Optional[str] = None
     bank_holder: Optional[str] = None
     postal_code: Optional[str] = None
+    address_line2: Optional[str] = Field(default=None, max_length=100)
     business_pan: Optional[str] = None
     gst: Optional[str] = None
     owner_pan: Optional[str] = None
@@ -191,7 +193,7 @@ def require_db():
     return db
 
 def public_hospital(h):
-    return {k:v for k,v in fix_id(h).items() if k not in ('password','linked_account_id','security_pin','bank_account','bank_ifsc','bank_holder','owner_pan','business_pan','gst','route_lock','route_inflight','route_until','route_diagnostic','email','contact_name','product_id','stakeholder_id')}
+    return {k:v for k,v in fix_id(h).items() if k not in ('password','linked_account_id','security_pin','bank_account','bank_ifsc','bank_holder','owner_pan','business_pan','gst','route_lock','route_inflight','route_until','route_diagnostic','email','contact_name','product_id','stakeholder_id','address_line2')}
 def id_query(value):
     try: return {'$or':[{'_id':ObjectId(value)},{'_id':value}]}
     except Exception: return {'_id':value}
@@ -212,6 +214,11 @@ async def get_hospitals(city: Optional[str]=None,state: Optional[str]=None):
     if city: q['city']=exact(city)
     if state: q['state']=exact(state)
     return [public_hospital(h) for h in await require_db().hospitals.find(q).to_list(None)]
+@app.get('/api/hospital/edit-profile')
+async def hospital_edit_profile(city: str, name: str, request: Request):
+    h = await hospital_auth(request, city, name)
+    return JSONResponse({**{k:h.get(k,'') for k in ('city','name','state','mobile','location','map_url','address_line2')}, 'id':str(h['_id'])}, headers={'Cache-Control':'no-store'})
+
 @app.get('/api/meta/doctors')
 @app.get('/meta/doctors')
 @app.get('/api/doctors')
@@ -228,7 +235,7 @@ async def get_doctors(request: Request,city: Optional[str]=None,hospital_name: O
 @app.post('/api/hospital/register')
 @app.post('/hospital/register')
 async def register_hospital(hospital: HospitalModel):
-    d=require_db(); h=hospital.model_dump(); h['city']=h['city'].strip().lower()
+    d=require_db(); h=hospital.model_dump(); h['city']=h['city'].strip().lower(); h['address_line2']=h['address_line2'].strip()
     if not h['password']: raise HTTPException(400,'Security PIN required')
     from payments import resume_route
     if h.pop("linked_account_id", ""): raise HTTPException(400, "Linked account is managed by Zivo")
@@ -252,6 +259,9 @@ async def update_hospital(hospital_id:str,hospital:HospitalUpdateModel,request:R
     for k in ('city','name'):
         if k in u and u[k].strip().lower()!=h[k].strip().lower(): raise HTTPException(400,'Identity changes require administrator migration')
         u.pop(k,None)
+    if "address_line2" in u:
+        u["address_line2"] = u["address_line2"].strip()
+        if not u["address_line2"]: u.pop("address_line2")
     if u.pop("linked_account_id",None): raise HTTPException(400,"Linked account is managed by Zivo")
     onboarding = ("email","contact_name","bank_account","bank_ifsc","bank_holder","postal_code","business_type","route_consent")
     enroll = not h.get("bank_submitted") and u.get("route_consent")
@@ -299,6 +309,7 @@ async def admin_list(request:Request):
     return [dict(public_hospital(h),linked_account_id=h.get('linked_account_id',''),
                  route_diagnostic=admin_route_diagnostic(h),
                  route_can_retry=bool(h.get('route_consent') and not h.get('route_inflight')
+                     and (h.get('linked_account_id') or str(h.get('address_line2') or '').strip())
                      and h.get('route_status') != 'provider_reconciliation_required'))
             for h in await require_db().hospitals.find({}).to_list(None)]
 @app.post('/api/admin/hospitals/{hospital_id}/{decision}')

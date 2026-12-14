@@ -226,11 +226,12 @@ ROUTE_REASONS = {
     "uncertain":"Razorpay did not confirm the outcome. Verify in the Razorpay Dashboard before creating anything again.",
     "unavailable":"Razorpay did not return a usable response. Try checking again.",
     "consent_required":"This saved hospital has no Route consent. Open Hospital > Edit, fill its payment details and accept Route terms before saving.",
+    "address_line2_required":"Enter the hospital’s actual registered address line 2 (locality, floor, or landmark) under Hospital > Edit my hospital, then retry.",
     "missing_details":"Complete the hospital's onboarding details before retrying.",
 }
 ROUTE_FIELDS = frozenset({
     "reference_id","email","phone","type","legal_business_name","contact_name","business_type",
-    "profile.category","profile.subcategory","profile.addresses.registered.street1",
+    "profile.category","profile.subcategory","profile.addresses.registered.street1","profile.addresses.registered.street2",
     "profile.addresses.registered.city","profile.addresses.registered.state",
     "profile.addresses.registered.postal_code","profile.addresses.registered.country",
     "legal_info.pan","legal_info.gst","kyc.pan","product_name","tnc_accepted",
@@ -275,6 +276,10 @@ def route_rejection(response):
 
 def admin_route_diagnostic(h):
     record = h.get("route_diagnostic")
+    reason = record.get("reason") if isinstance(record,dict) else None
+    if (h.get("route_consent") and not h.get("linked_account_id") and not h.get("route_inflight")
+        and not str(h.get("address_line2") or "").strip() and reason not in ("duplicate_email","uncertain")):
+        record = {"stage":"linked_account_id","reason":"address_line2_required"}
     if not isinstance(record,dict):
         if h.get("route_inflight") in ROUTE_STAGES:
             record = {"stage":h["route_inflight"],"reason":"uncertain"}
@@ -388,7 +393,14 @@ async def resume_route(db, hospital_id):
             return "consent_required"
         account = h.get("linked_account_id")
         if not account:
-            address = {"street1":h["location"],"city":h["city"],"state":h["state"],"postal_code":h["postal_code"],"country":"IN"}
+            line2 = str(h.get("address_line2") or "").strip()
+            if not line2:
+                await db.hospitals.update_one(selector,{"$set":{
+                    "route_status":"address_line2_required",
+                    "route_diagnostic":{"stage":"linked_account_id","reason":"address_line2_required"},
+                }})
+                return "address_line2_required"
+            address = {"street1":h["location"],"street2":line2,"city":h["city"],"state":h["state"],"postal_code":h["postal_code"],"country":"IN"}
             # reference_id is optional and Razorpay gates it per merchant.
             # Keep the internal hospital identifier only in our Mongo checkpoint.
             account = await create_checkpoint("linked_account_id","accounts",{**({"legal_info":{"pan":h["business_pan"],"gst":h["gst"]}} if h.get("business_pan") else {}),"type":"route","email":h["email"],"phone":h["mobile"],"legal_business_name":h["name"],"contact_name":h["contact_name"],"business_type":h["business_type"],"profile":{"category":"healthcare","subcategory":"clinic","addresses":{"registered":address}}})

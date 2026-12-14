@@ -702,6 +702,10 @@
                             <input type="text" id="h_location" onchange="autoFillMapUrl()" placeholder="e.g. Station Road, Near City Bus Stand" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
                         </div>
                         <div class="sm:col-span-2">
+                            <label for="h_address_line2" class="block text-xs font-bold text-gray-500 mb-1">Registered address line 2 (for online payments)</label>
+                            <input type="text" id="h_address_line2" maxlength="100" placeholder="Actual locality, floor, or landmark" class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full">
+                        </div>
+                        <div class="sm:col-span-2">
                             <label class="block text-xs font-bold text-gray-500 mb-1">📍 Google Maps Link / Location URL</label>
                             <div class="flex gap-2">
                                 <input type="text" id="h_map_url" placeholder="https://maps.google.com/?q=..." class="bg-gray-50 border border-gray-300 rounded-lg p-3 text-sm text-gray-900 outline-none w-full font-mono text-xs">
@@ -727,6 +731,7 @@
                     <button id="hospital-submit-btn" onclick="registerHospital()" class="mt-2 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs uppercase px-5 py-3 rounded-lg tracking-wider shadow transition cursor-pointer">
                         Register Hospital Unit 🏢
                     </button>
+                    <button type="button" onclick="openHospitalEdit()" class="mt-2 bg-gray-100 border border-blue-600 text-blue-700 font-bold text-xs px-4 py-3 rounded-lg">Edit my hospital</button>
                     <button id="cancel-hospital-edit-btn" onclick="resetHospitalForm()" class="mt-2 hidden bg-gray-200 hover:bg-gray-300 text-gray-700 font-bold text-xs uppercase px-5 py-3 rounded-lg cursor-pointer">Cancel Edit</button>
                     </div>
                 </div>
@@ -1264,6 +1269,7 @@
                 business_pan:document.getElementById("org_tax").hidden?undefined:document.getElementById("business_pan").value,gst:document.getElementById("org_tax").hidden?undefined:document.getElementById("gst").value,owner_pan:document.getElementById("owner_tax").hidden?undefined:document.getElementById("owner_pan").value,business_type:document.getElementById("h_business").value, postal_code:document.getElementById("h_postal").value, route_consent:document.getElementById("h_consent").checked, email:document.getElementById("h_email").value, contact_name:document.getElementById("h_contact").value, bank_account:document.getElementById("h_bank").value, bank_ifsc:document.getElementById("h_ifsc").value, bank_holder:document.getElementById("h_holder").value,
                 name: document.getElementById('h_name').value,
                 location: document.getElementById('h_location').value,
+                address_line2: document.getElementById('h_address_line2').value.trim() || undefined,
                 map_url: document.getElementById('h_map_url').value,
                 mobile: document.getElementById('h_mobile').value,
                 password: document.getElementById('h_password').value
@@ -1272,6 +1278,8 @@
                 return showPopup("City, Hospital Name, Mobile and Password are required for new registration!", true);
             }
             if(!editId && (!payload.state || !payload.email)) return showPopup("State and email required",true);
+            if(editId && !payload.state) delete payload.state;
+            if(!editId && !payload.address_line2) return showPopup("Enter the actual registered address line 2 for Razorpay.",true);
             const endpoint = editId ? `/hospital/update/${encodeURIComponent(editId)}` : '/hospital/register';
             const method = editId ? 'PUT' : 'POST';
             const pin=editId?prompt('Hospital security PIN'):''; if(editId&&!pin)return;  if(editId && !payload.password) delete payload.password;
@@ -1296,7 +1304,7 @@
         function resetHospitalForm() {
             document.getElementById('h_consent').checked=false;
             document.getElementById('edit_hospital_id').value = '';
-            ['h_city','h_name','h_location','h_map_url','h_mobile','h_password','h_email','h_contact','h_bank','h_ifsc','h_holder','h_postal','h_business','business_pan','gst','owner_pan'].forEach(id => document.getElementById(id).value='');
+            ['h_city','h_name','h_location','h_address_line2','h_map_url','h_mobile','h_password','h_email','h_contact','h_bank','h_ifsc','h_holder','h_postal','h_business','business_pan','gst','owner_pan'].forEach(id => document.getElementById(id).value='');
             document.getElementById('hospital-submit-btn').innerText = 'Register Hospital Unit 🏢';
             document.getElementById('cancel-hospital-edit-btn').classList.add('hidden');
         }
@@ -1318,12 +1326,29 @@
             showPopup(`Loaded ${data.length} hospitals from backend.`);
         }
 
+        async function openHospitalEdit() {
+            const city=document.getElementById('h_city').value.trim(),name=document.getElementById('h_name').value.trim();
+            if(!city || !name) return showPopup('Enter your registered city and hospital name first.',true);
+            const pin=prompt('Hospital security PIN'); if(!pin) return;
+            try {
+                const res=await apiFetch('/hospital/edit-profile?'+new URLSearchParams({city,name}),{headers:{'X-Hospital-Pin':pin}});
+                const data=await res.json();
+                if(!res.ok) return showPopup(data.detail||'Could not open this hospital.',true);
+                fillHospitalEdit(data);
+            } catch(e) { showPopup('Could not open this hospital. Try again.',true); }
+        }
+
         function editHospital(id) {
             const item=localHospitalsCache.find(x=>String(x.id||x._id)===String(id)); if(!item) return;
-            document.getElementById('edit_hospital_id').value=id;
+            fillHospitalEdit(item);
+        }
+
+        function fillHospitalEdit(item) {
+            resetHospitalForm();
+            document.getElementById('edit_hospital_id').value=item.id||item._id;
             document.getElementById('h_city_state').value=item.state||'';
             document.getElementById('h_city').value=item.city||''; document.getElementById('h_name').value=item.name||'';
-            document.getElementById('h_location').value=item.location||''; document.getElementById('h_map_url').value=item.map_url||'';
+            document.getElementById('h_location').value=item.location||''; document.getElementById('h_address_line2').value=item.address_line2||''; document.getElementById('h_map_url').value=item.map_url||'';
             document.getElementById('h_mobile').value=item.mobile||''; document.getElementById('h_password').value='';
             document.getElementById('hospital-submit-btn').innerText='Update Hospital'; document.getElementById('cancel-hospital-edit-btn').classList.remove('hidden');
             showPopup(`Editing ${item.name||'hospital'}`);
