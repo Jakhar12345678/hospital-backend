@@ -1508,11 +1508,11 @@
 
             let checkoutKey = readSession('zivoCheckoutKey');
             if(!checkoutKey){checkoutKey=crypto.randomUUID();writeSession('zivoCheckoutKey',checkoutKey);}
-            const res = await apiFetch('/v2/payment/start', {method:'POST', headers:{'Content-Type':'application/json','Idempotency-Key':checkoutKey}, body:JSON.stringify(payload)});
+            const res = await apiFetch('/v2/payment/start', {method:'POST', headers:{'Content-Type':'application/json','Idempotency-Key':checkoutKey,'X-Zivo-Pricing':'itemized-v1'}, body:JSON.stringify(payload)});
             const quote = await res.json();
             if (!res.ok) return showPopup(String(quote.detail || 'Payment unavailable'), true);
             document.getElementById('payment-review').hidden = false;
-            document.getElementById('payment-breakdown').textContent = `Hospital: ₹${(quote.hospital_fee/100).toFixed(2)} | Gateway: ₹${(quote.gateway_fee/100).toFixed(2)} | Zivo: ₹${(quote.zivo_fee/100).toFixed(2)} | Total: ₹${(quote.total/100).toFixed(2)}`;
+            document.getElementById('payment-breakdown').textContent = `Hospital: ₹${(quote.hospital_fee/100).toFixed(2)} | Gateway: ₹${(quote.gateway_fee/100).toFixed(2)} | Route: ₹${((quote.route_fee ?? 0)/100).toFixed(2)} | Zivo: ₹${(quote.zivo_fee/100).toFixed(2)} | Total: ₹${(quote.total/100).toFixed(2)}`;
             document.getElementById('payment-link').onclick = () => {
                 if (!window.Razorpay) return showPopup("Checkout could not load. Check your connection.", true);
                 new Razorpay({key:quote.key_id,order_id:quote.order_id,amount:quote.total,currency:"INR",name:"Zivo",handler:()=>checkTestPayment()}).open();
