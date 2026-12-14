@@ -1,6 +1,6 @@
 """Zivo Route orders and signed payment notifications."""
 import os, hmac, hashlib, json, uuid, datetime, re, time
-from decimal import Decimal, ROUND_CEILING
+from decimal import Decimal, InvalidOperation, ROUND_CEILING
 import httpx
 from fastapi import HTTPException, Request
 
@@ -33,11 +33,21 @@ def recovery_fields(reference):
     return {} if not token else {"recovery_expires": expires,
                                  "recovery_digest": hashlib.sha256(token.encode()).hexdigest()}
 
+def checkout_price(fee, platform, gateway_rate, route_rate):
+    if (fee <= 0 or platform < 0 or not gateway_rate.is_finite() or not route_rate.is_finite()
+            or not 0 <= gateway_rate < 1 or not 0 <= route_rate < 1):
+        raise ValueError("Invalid checkout fees")
+    route_fee = int((Decimal(fee) * route_rate).to_integral_value(rounding=ROUND_CEILING))
+    base = fee + platform + route_fee
+    total = int((Decimal(base) / (1 - gateway_rate)).to_integral_value(rounding=ROUND_CEILING))
+    return {"amount": total, "gateway_fee": total - base, "route_fee": route_fee}
+
+
 def quote(intent):
     fee = intent["hospital_fee"]
     platform = intent["zivo_fee"]
     total = intent["amount"]
-    result = {"reference":intent["_id"],"order_id":intent["order_id"],"key_id":os.getenv("RAZORPAY_KEY_ID"),"hospital_fee":fee,"zivo_fee":platform,"gateway_fee":total-fee-platform,"total":total}
+    result = {"reference":intent["_id"],"order_id":intent["order_id"],"key_id":os.getenv("RAZORPAY_KEY_ID"),"hospital_fee":fee,"zivo_fee":platform,"gateway_fee":intent.get("gateway_fee",total-fee-platform),"route_fee":intent.get("route_fee",0),"total":total}
     expires = intent.get("recovery_expires", 0)
     token = recovery_token(intent["_id"], expires) if expires > time.time() else None
     if token and hmac.compare_digest(hashlib.sha256(token.encode()).hexdigest(), intent.get("recovery_digest", "")):
@@ -126,10 +136,21 @@ def install(app, db, today, daily_key, india_now):
         fee = int(Decimal(str(doctor['opd_fees']))*100)
         settings = await db.settings.find_one({'_id':'checkout'}) or {}
         platform = int(settings.get('zivo_fee',os.getenv('ZIVO_FEE_PAISE','0')))
-        rate = Decimal(os.getenv('ZIVO_GATEWAY_RATE','0'))
-        if fee <= 0 or platform < 0 or not 0 <= rate < 1:
-            raise HTTPException(400,'Invalid fee configuration')
-        total = int((Decimal(fee+platform)/(1-rate)).to_integral_value(rounding=ROUND_CEILING))
+        itemized = os.getenv("ZIVO_ITEMIZED_ROUTE_PRICING") == "test"
+        if itemized:
+            if not os.getenv("RAZORPAY_KEY_ID", "").startswith("rzp_test_"):
+                raise HTTPException(503, "Itemized pricing is available in Test Mode only")
+            if request.headers.get("X-Zivo-Pricing") != "itemized-v1":
+                raise HTTPException(409, "Refresh Zivo to review the full checkout price")
+        try:
+            rate = Decimal(os.getenv("ZIVO_GATEWAY_RATE", "0"))
+            route_rate = Decimal(os.environ["ZIVO_ROUTE_FEE_RATE"]) if itemized else Decimal("0")
+            if itemized and (not route_rate.is_finite() or route_rate <= 0 or not rate.is_finite() or rate <= 0):
+                raise ValueError("Missing test fee rates")
+            price = checkout_price(fee, platform, rate, route_rate)
+        except (InvalidOperation, KeyError, ValueError, OverflowError) as exc:
+            raise HTTPException(503, "Invalid fee configuration") from exc
+        total = price["amount"]
         from pymongo.errors import DuplicateKeyError
         key = os.getenv("RAZORPAY_KEY_SECRET")
         if not key or not os.getenv("RAZORPAY_KEY_ID"): raise HTTPException(503,"Configure Razorpay credentials")
@@ -142,7 +163,7 @@ def install(app, db, today, daily_key, india_now):
         if recovery:
             await db.payment_intents.create_index("recovery_digest",unique=True,sparse=True)
         try:
-            await db.payment_intents.insert_one({"_id":ref,"booking_slot":slot,"retry_key":retry_key,"patient":p,"date":q["booking_date"],"amount":total,"hospital_fee":fee,"zivo_fee":platform,"state":"creating","linked_account_id":hospital["linked_account_id"],**recovery})
+            await db.payment_intents.insert_one({"_id":ref,"booking_slot":slot,"retry_key":retry_key,"patient":p,"date":q["booking_date"],"hospital_fee":fee,"zivo_fee":platform,**price,"state":"creating","linked_account_id":hospital["linked_account_id"],**recovery})
         except DuplicateKeyError:
             prior = await db.payment_intents.find_one({"booking_slot":slot})
             if not prior or not retry_key or not hmac.compare_digest(retry_key,prior.get("retry_key","")) or not prior.get("order_id"):
@@ -160,7 +181,7 @@ def install(app, db, today, daily_key, india_now):
             await db.payment_intents.update_one(unmapped,{"$set":{"state":"order_unknown","review_reason":"order_creation_uncertain"}})
             raise HTTPException(503,"Checkout awaits provider reconciliation") from None
         await db.payment_intents.update_one(unmapped,{"$set":{"order_id":order["id"],"state":"pending","settlement_status":"pending"}})
-        return quote({"_id":ref,"order_id":order["id"],"hospital_fee":fee,"zivo_fee":platform,"amount":total,**recovery})
+        return quote({"_id":ref,"order_id":order["id"],"hospital_fee":fee,"zivo_fee":platform,**price,**recovery})
 
     @app.post('/api/v2/payment/webhook')
     async def webhook(request: Request):
