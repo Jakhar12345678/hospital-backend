@@ -52,6 +52,14 @@ install -m 0644 "$tmp/new" "$site"
 changed=1
 nginx -t
 systemctl reload nginx
-hc -fsS "https://$ip/zivo-api-check" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"' || die "proxied app health did not pass"
+seen=0
+for _ in {1..12}; do
+  if hc -fsS "https://$ip/zivo-api-check" 2>/dev/null | grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"'; then
+    seen=1
+    break
+  fi
+  sleep 1
+done
+((seen)) || die "proxied app health did not pass after waiting for Nginx reload"
 [[ $(hc -sS -o /dev/null -w '%{http_code}' "https://$ip/") == 404 ]] || die "unexpected root response"
 echo "AWS public health endpoint ready (app and checkout still private)"
