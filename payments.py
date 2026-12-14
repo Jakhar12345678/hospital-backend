@@ -1,5 +1,5 @@
 """Zivo Route orders and signed payment notifications."""
-import os, hmac, hashlib, json, uuid, datetime, re
+import os, hmac, hashlib, json, uuid, datetime, re, time
 from decimal import Decimal, ROUND_CEILING
 import httpx
 from fastapi import HTTPException, Request
@@ -18,11 +18,31 @@ def check_open(doctor,india_now):
         raise HTTPException(400,'OPD booking closed')
 
 
+RECOVERY_SECONDS = 15 * 60
+
+def recovery_token(reference, expires):
+    secret = os.getenv("RAZORPAY_WEBHOOK_SECRET", "")
+    if not secret:
+        return None
+    value = f"zivo/status-only-recovery/v1:{reference}:{expires}".encode()
+    return hmac.new(secret.encode(), value, hashlib.sha256).hexdigest()
+
+def recovery_fields(reference):
+    expires = int(time.time()) + RECOVERY_SECONDS
+    token = recovery_token(reference, expires)
+    return {} if not token else {"recovery_expires": expires,
+                                 "recovery_digest": hashlib.sha256(token.encode()).hexdigest()}
+
 def quote(intent):
     fee = intent["hospital_fee"]
     platform = intent["zivo_fee"]
     total = intent["amount"]
-    return {"reference":intent["_id"],"order_id":intent["order_id"],"key_id":os.getenv("RAZORPAY_KEY_ID"),"hospital_fee":fee,"zivo_fee":platform,"gateway_fee":total-fee-platform,"total":total}
+    result = {"reference":intent["_id"],"order_id":intent["order_id"],"key_id":os.getenv("RAZORPAY_KEY_ID"),"hospital_fee":fee,"zivo_fee":platform,"gateway_fee":total-fee-platform,"total":total}
+    expires = intent.get("recovery_expires", 0)
+    token = recovery_token(intent["_id"], expires) if expires > time.time() else None
+    if token and hmac.compare_digest(hashlib.sha256(token.encode()).hexdigest(), intent.get("recovery_digest", "")):
+        result.update(recovery_token=token, recovery_expires=expires)
+    return result
 
 def install(app, db, today, daily_key, india_now):
     async def gateway(method, path, data=None):
@@ -117,9 +137,12 @@ def install(app, db, today, daily_key, india_now):
         slot = hashlib.sha256(json.dumps(q,sort_keys=True).encode()).hexdigest()
         retry_key = request.headers.get("Idempotency-Key","")[:128]
         ref = uuid.uuid4().hex
+        recovery = recovery_fields(ref)
         await db.payment_intents.create_index("booking_slot",unique=True,sparse=True)
+        if recovery:
+            await db.payment_intents.create_index("recovery_digest",unique=True,sparse=True)
         try:
-            await db.payment_intents.insert_one({"_id":ref,"booking_slot":slot,"retry_key":retry_key,"patient":p,"date":q["booking_date"],"amount":total,"hospital_fee":fee,"zivo_fee":platform,"state":"creating","linked_account_id":hospital["linked_account_id"]})
+            await db.payment_intents.insert_one({"_id":ref,"booking_slot":slot,"retry_key":retry_key,"patient":p,"date":q["booking_date"],"amount":total,"hospital_fee":fee,"zivo_fee":platform,"state":"creating","linked_account_id":hospital["linked_account_id"],**recovery})
         except DuplicateKeyError:
             prior = await db.payment_intents.find_one({"booking_slot":slot})
             if not prior or not retry_key or not hmac.compare_digest(retry_key,prior.get("retry_key","")) or not prior.get("order_id"):
@@ -137,7 +160,7 @@ def install(app, db, today, daily_key, india_now):
             await db.payment_intents.update_one(unmapped,{"$set":{"state":"order_unknown","review_reason":"order_creation_uncertain"}})
             raise HTTPException(503,"Checkout awaits provider reconciliation") from None
         await db.payment_intents.update_one(unmapped,{"$set":{"order_id":order["id"],"state":"pending","settlement_status":"pending"}})
-        return quote({"_id":ref,"order_id":order["id"],"hospital_fee":fee,"zivo_fee":platform,"amount":total})
+        return quote({"_id":ref,"order_id":order["id"],"hospital_fee":fee,"zivo_fee":platform,"amount":total,**recovery})
 
     @app.post('/api/v2/payment/webhook')
     async def webhook(request: Request):
@@ -177,6 +200,23 @@ def install(app, db, today, daily_key, india_now):
         async with await db.client.start_session() as session:
             await session.with_transaction(commit)
         return {'ok':True}
+
+    @app.post('/api/v2/payment/recovery-status')
+    async def recovery_status(request: Request):
+        from fastapi.responses import JSONResponse
+        headers = {"Cache-Control": "no-store"}
+        token = request.headers.get("X-Zivo-Recovery", "")
+        missing = {"detail": "Saved payment status expired or unavailable"}
+        if not re.fullmatch(r"[0-9a-f]{64}", token):
+            return JSONResponse(missing, status_code=404, headers=headers)
+        data = await db.payment_intents.find_one({
+            "recovery_digest": hashlib.sha256(token.encode()).hexdigest(),
+            "recovery_expires": {"$gt": int(time.time())}
+        }, {"_id": 0, "state": 1, "token_no": 1})
+        if not data:
+            return JSONResponse(missing, status_code=404, headers=headers)
+        return JSONResponse({"state": data["state"], "token_no": data.get("token_no")
+                             if data["state"] == "confirmed" else None}, headers=headers)
 
     @app.get('/api/v2/payment/status/{reference}')
     async def status(reference: str):
