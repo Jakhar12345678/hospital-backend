@@ -1,3 +1,4 @@
+from fastapi import Response
 import os
 import io
 import json
@@ -538,13 +539,65 @@ async def book_token(patient: PatientModel, request: Request):
         "doctor_available": is_avail
     }
 
+def booking_access_required():
+    return HTTPException(403, "Use the device you booked on or ask reception for your slip.")
+
+async def checkout_booking(request, mobile=None):
+    import time
+    reference = request.headers.get("X-Zivo-Checkout", "")
+    if db is None or not re.fullmatch(r"[0-9a-f]{32}", reference):
+        raise booking_access_required()
+    intent = await db.payment_intents.find_one({
+        "_id": reference, "state": "confirmed", "recovery_expires": {"$gt": int(time.time())}
+    }, {"payment_id": 1})
+    if not intent or not isinstance(intent.get("payment_id"), str):
+        raise booking_access_required()
+    query = {"payment_id": intent["payment_id"]}
+    if mobile is not None:
+        query["mobile"] = mobile
+    patient = await db.appointments.find_one(query)
+    if not patient:
+        raise booking_access_required()
+    return patient
+
+async def authorized_booking(request, *, appointment_id="", mobile="", token_no=None, city="", hospital=""):
+    if request.headers.get("X-Hospital-Pin", ""):
+        if not city or not hospital:
+            raise booking_access_required()
+        h = await hospital_auth(request, city, hospital)
+        query = {"city": exact(h["city"]), "hospital_name": exact(h["name"])}
+        if appointment_id:
+            query.update(id_query(appointment_id))
+        elif mobile and token_no is not None:
+            query.update(mobile=mobile, token_no=token_no)
+        else:
+            raise booking_access_required()
+        patient = await require_db().appointments.find_one(query)
+        if not patient:
+            raise booking_access_required()
+        return patient
+    patient = await checkout_booking(request, mobile or None)
+    if appointment_id and appointment_id not in (str(patient.get("_id")), str(patient.get("id"))):
+        raise booking_access_required()
+    if token_no is not None and token_no != patient.get("token_no"):
+        raise booking_access_required()
+    return patient
+
+class PatientTrackRequest(BaseModel):
+    mobile: str
+
+@app.post("/api/patient/track")
+async def track_patient_private(payload: PatientTrackRequest, request: Request, response: Response):
+    return await track_patient(payload.mobile, request, response)
+
 @app.get("/api/patient/track/{mobile}")
 @app.get("/patient/track/{mobile}")
-async def track_patient(mobile: str):
+async def track_patient(mobile: str, request: Request, response: Response):
     clean_mob = mobile.strip()
+    patient = await checkout_booking(request, clean_mob)
+    response.headers["Cache-Control"] = "no-store"
     if db is not None:
         try:
-            patient = await db.appointments.find_one({"mobile": clean_mob}, sort=[("_id", -1)])
             if patient:
                 norm_city = patient.get("city", "").lower().strip()
                 clean_hosp = patient.get("hospital_name", "").lower().strip()
@@ -587,48 +640,7 @@ async def track_patient(mobile: str):
         except Exception as e:
             print("Mongo error track_patient:")
 
-    # In-memory fallback
-    patient = next((a for a in reversed(mem_db["appointments"]) if a["mobile"] == clean_mob), None)
-    if not patient:
-        raise HTTPException(status_code=404, detail="No active booking found!")
-
-    norm_city = patient.get("city", "").lower().strip()
-    clean_hosp = patient.get("hospital_name", "").lower().strip()
-    clean_doc = patient.get("doctor_name", "").lower().strip()
-
-    is_emergency = check_is_emergency(norm_city, clean_hosp, clean_doc)
-    is_avail = check_is_doc_available(norm_city, clean_hosp, clean_doc)
-
-    key = payment_daily_key(norm_city,clean_hosp,clean_doc)
-    current_live = mem_db["active_tokens"].get(key, 0) or mem_db["active_tokens"].get(f"{norm_city}_{clean_hosp}", 0)
-    
-    doc = next((d for d in mem_db["doctors"] if d.get("city", "").lower() == norm_city and clean_hosp in d.get("hospital_name", "").lower()), None)
-    avg_t = int(doc.get("avg_time_per_patient", 5)) if doc else 5
-    waiting_count = max(0, patient.get("token_no", 1) - current_live)
-    estimated_wait_mins = "Doctor in Emergency" if is_emergency else (waiting_count * avg_t)
-
-    hosp = next((h for h in mem_db["hospitals"] if h.get("city", "").lower() == norm_city and clean_hosp in h.get("name", "").lower()), None)
-
-    return {
-        "status": "success",
-        "apt_id": str(patient.get("_id") or patient.get("id")),
-        "mobile": patient.get("mobile", clean_mob),
-        "patient_name": patient.get("patient_name", "N/A"),
-        "age": patient.get("age", "N/A"),
-        "gender": patient.get("gender", "N/A"),
-        "hospital_name": patient.get("hospital_name", "Hospital"),
-        "hospital_location": hosp.get("location", "Main Branch") if hosp else "Main Branch",
-        "doctor_name": patient.get("doctor_name", "General Doctor"),
-        "doctor_spec": doc.get("speciality", "General Medicine") if doc else "General Medicine",
-        "doctor_available": is_avail,
-        "is_emergency": is_emergency,
-        "hospital_mobile": hosp.get("mobile", "N/A") if hosp else "N/A",
-        "opd_fees": patient.get("opd_fees"),
-                    "token_no": patient.get("token_no", 1),
-        "live_ongoing": current_live,
-        "wait_time_mins": estimated_wait_mins,
-        "current_status": "🚨 EMERGENCY" if is_emergency else patient.get("status", "Unpaid")
-    }
+    raise HTTPException(503, "Booking details temporarily unavailable")
 
 class CancelAppointmentModel(BaseModel):
     id: Optional[str] = None
@@ -640,43 +652,21 @@ class CancelAppointmentModel(BaseModel):
 
 @app.post("/api/appointment/cancel")
 @app.post("/appointment/cancel")
-async def cancel_appointment(payload: CancelAppointmentModel):
-    p_dict = payload.model_dump()
-    target_id = p_dict.get("id")
-    target_token = p_dict.get("token_no")
-    target_mob = p_dict.get("mobile")
-    target_hosp = p_dict.get("hospital_name")
-
-    tok_int = None
-    if target_token is not None and str(target_token).isdigit():
-        tok_int = int(target_token)
-
-    if db is not None:
-        try:
-            if target_id:
-                try:
-                    await db.appointments.update_one({"_id": ObjectId(target_id)}, {"$set": {"status": "Cancelled"}})
-                except Exception:
-                    await db.appointments.update_one({"id": target_id}, {"$set": {"status": "Cancelled"}})
-                    await db.appointments.update_one({"_id": target_id}, {"$set": {"status": "Cancelled"}})
-            if target_mob and tok_int:
-                await db.appointments.update_one({"mobile": target_mob, "token_no": tok_int}, {"$set": {"status": "Cancelled"}})
-            elif target_mob:
-                await db.appointments.update_one({"mobile": target_mob}, {"$set": {"status": "Cancelled"}})
-            elif tok_int and target_hosp:
-                await db.appointments.update_one({"token_no": tok_int, "hospital_name": {"$regex": target_hosp, "$options": "i"}}, {"$set": {"status": "Cancelled"}})
-        except Exception as e:
-            print("Mongo error cancel_appointment:")
-
-    for a in mem_db["appointments"]:
-        match_id = target_id and (str(a.get("id")) == str(target_id) or str(a.get("_id")) == str(target_id))
-        match_mob_token = target_mob and tok_int and a.get("mobile") == target_mob and (a.get("token_no") == tok_int or str(a.get("token_no")) == str(target_token))
-        match_mob = target_mob and a.get("mobile") == target_mob
-        match_token = tok_int and (a.get("token_no") == tok_int or str(a.get("token_no")) == str(target_token))
-        if match_id or match_mob_token or match_mob or match_token:
-            a["status"] = "Cancelled"
-
-    return {"status": "success", "message": "Token cancelled successfully!"}
+async def cancel_appointment(payload: CancelAppointmentModel, request: Request):
+    value = payload.token_no
+    token = int(value) if value is not None and str(value).isdigit() else None
+    patient = await authorized_booking(
+        request, appointment_id=payload.id or "", mobile=(payload.mobile or "").strip(),
+        token_no=token, city=payload.city or "", hospital=payload.hospital_name or "",
+    )
+    if patient.get("status") == "Paid" and not request.headers.get("X-Hospital-Pin", ""):
+        raise HTTPException(409, "Contact reception to cancel a paid booking and ask about a refund.")
+    result = await require_db().appointments.update_one(
+        {"_id": patient["_id"], "status": patient.get("status")}, {"$set": {"status": "Cancelled"}}
+    )
+    if not result.matched_count:
+        raise HTTPException(409, "Booking changed. Reload and try again.")
+    return {"status": "success", "message": "Token cancelled. No refund was issued by this action."}
 
 @app.post("/api/reception/load")
 @app.post("/reception/load")
@@ -1113,6 +1103,7 @@ async def download_monthly_pdf(
 @app.api_route("/patient/download-slip", methods=["GET", "POST"])
 @app.api_route("/api/patient/download-pdf", methods=["GET", "POST"])
 async def download_token_slip_pdf(
+    request: Request,
     mobile: Optional[str] = Query(""),
     token_no: Optional[Union[int, str]] = Query(None),
     city: Optional[str] = Query(""),
@@ -1131,30 +1122,10 @@ async def download_token_slip_pdf(
     clean_hosp = (hospital_name or "").strip()
     clean_doc = (doctor_name or "").strip()
 
-    patient = None
-    if db is not None:
-        try:
-            if apt_id:
-                try:
-                    patient = await db.appointments.find_one({"_id": ObjectId(apt_id)})
-                except Exception:
-                    patient = await db.appointments.find_one({"id": apt_id})
-            if not patient and clean_mob:
-                if tok_num:
-                    patient = await db.appointments.find_one({"mobile": clean_mob, "token_no": tok_num})
-                if not patient:
-                    patient = await db.appointments.find_one({"mobile": clean_mob}, sort=[("_id", -1)])
-        except Exception as e:
-            print("Mongo error download_slip:")
-
-    if not patient:
-        patient = next((
-            a for a in reversed(mem_db["appointments"])
-            if (clean_mob and a.get("mobile") == clean_mob) or (tok_num and a.get("token_no") == tok_num)
-        ), None)
-
-    if not patient:
-        raise HTTPException(status_code=404, detail="Token slip not found in the database.")
+    patient = await authorized_booking(
+        request, appointment_id=apt_id or "", mobile=clean_mob,
+        token_no=tok_num, city=clean_city, hospital=clean_hosp,
+    )
     norm_city = patient.get("city", "").lower().strip()
     p_hosp = patient.get("hospital_name", hospital_name or "Hospital").strip()
     p_doc = patient.get("doctor_name", doctor_name or "Doctor").strip()
@@ -1299,7 +1270,7 @@ async def download_token_slip_pdf(
         buffer.seek(0)
 
         filename = f"Token_Slip_{p_token}_{booking_date_str}.pdf"
-        return StreamingResponse(buffer, media_type="application/pdf", headers={"Content-Disposition": f"attachment; filename={filename}"})
+        return StreamingResponse(buffer, media_type="application/pdf", headers={"Cache-Control": "no-store", "Content-Disposition": f"attachment; filename={filename}"})
     else:
         html_content = f"<html><body><h1>Token #{p_token} Slip - {p_hosp}</h1><p>Patient: {patient.get('patient_name')} | Doctor: {p_doc}</p></body></html>"
         return HTMLResponse(content=html_content)
