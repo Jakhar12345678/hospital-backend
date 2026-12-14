@@ -864,7 +864,7 @@
     <!-- INTERACTION LOGIC SCRIPT -->
     <script>
         // Production FastAPI backend — MongoDB Atlas is the source of truth.
-        const API_URL = ["localhost","127.0.0.1"].includes(location.hostname) ? location.origin+"/api" : "https://hospital-token-backend-tuv6.onrender.com/api";
+        const API_URL = location.origin + "/api";
 
         let localDoctorsCache = [];
         let selectedDoctorData = null;
@@ -906,6 +906,10 @@
 
             try {
                 const headers = { ...(options.headers || {}) };
+                if (endpointPath === '/patient/track' || endpointPath === '/appointment/cancel') {
+                    const checkoutRef = document.getElementById('payment-reference')?.value;
+                    if (/^[0-9a-f]{32}$/.test(checkoutRef || '')) headers['X-Zivo-Checkout'] = checkoutRef;
+                }
                 if (/^\/(?:reception\/action|reports\/ledger)/.test(endpointPath)) headers['X-Hospital-Pin']=document.getElementById('rec_pass').value;
                 if (options.body && !headers['Content-Type']) {
                     headers['Content-Type'] = 'application/json';
@@ -987,7 +991,7 @@
                     // Update Active Patient Ticket Slip
                     const liveTicketBox = document.getElementById('live-ticket-box');
                     if (currentTicketData && liveTicketBox && !liveTicketBox.classList.contains('hidden')) {
-                        const res = await apiFetch(`/patient/track/${encodeURIComponent(currentTicketData.mobile)}`);
+                        const res = await fetchPatientTracking(currentTicketData.mobile);
                         if (res.ok) {
                             const data = await res.json();
                             document.getElementById('t_live').innerText = `#${data.live_ongoing}`;
@@ -1034,7 +1038,7 @@
                     const trackerCard = document.getElementById('tracker-result-card');
                     const mobInput = document.getElementById('track_mobile');
                     if (trackedTicketData && trackerCard && !trackerCard.classList.contains('hidden') && mobInput && mobInput.value) {
-                        const res = await apiFetch(`/patient/track/${encodeURIComponent(mobInput.value.trim())}`);
+                        const res = await fetchPatientTracking(mobInput.value.trim());
                         if (res.ok) {
                             const data = await res.json();
                             trackedTicketData = data;
@@ -1502,8 +1506,8 @@
                 patient_name: name, age: parseInt(age||0), gender, mobile, address: address || "N/A", status: "Unpaid"
             };
 
-            let checkoutKey=sessionStorage.getItem('zivoCheckoutKey');
-            if(!checkoutKey){checkoutKey=crypto.randomUUID();sessionStorage.setItem('zivoCheckoutKey',checkoutKey);}
+            let checkoutKey = readSession('zivoCheckoutKey');
+            if(!checkoutKey){checkoutKey=crypto.randomUUID();writeSession('zivoCheckoutKey',checkoutKey);}
             const res = await apiFetch('/v2/payment/start', {method:'POST', headers:{'Content-Type':'application/json','Idempotency-Key':checkoutKey}, body:JSON.stringify(payload)});
             const quote = await res.json();
             if (!res.ok) return showPopup(String(quote.detail || 'Payment unavailable'), true);
@@ -1513,7 +1517,12 @@
                 if (!window.Razorpay) return showPopup("Checkout could not load. Check your connection.", true);
                 new Razorpay({key:quote.key_id,order_id:quote.order_id,amount:quote.total,currency:"INR",name:"Zivo",handler:()=>checkTestPayment()}).open();
             };
+            document.getElementById('payment-link').hidden = false;
             document.getElementById('payment-reference').value = quote.reference;
+            writeSession('zivoRecovery', null);
+            if (/^[0-9a-f]{64}$/.test(quote.recovery_token || '') && Number.isInteger(quote.recovery_expires)) {
+                writeSession('zivoRecovery', JSON.stringify({token:quote.recovery_token, expires:quote.recovery_expires}));
+            }
             clearInterval(window.zivoPaymentTimer);
             document.getElementById('payment-state').textContent='Awaiting payment';
             window.zivoPaymentTimer=setInterval(checkTestPayment,5000);
@@ -1598,7 +1607,7 @@
             const data = await res.json();
 
             if(res.ok) {
-                showPopup(`❌ Token #${currentTicketData.token_no} has been cancelled successfully!`);
+                showPopup(data.message || 'Token cancelled. No refund was issued.');
                 document.getElementById('live-ticket-box').classList.add('hidden');
                 currentTicketData = null;
             } else {
@@ -1606,11 +1615,14 @@
             }
         }
 
+        function fetchPatientTracking(mobile) {
+            return apiFetch('/patient/track', {method:'POST', body:JSON.stringify({mobile}), cache:'no-store'});
+        }
         async function trackPatientBooking() {
             const mob = document.getElementById('track_mobile').value;
             if(!mob) return showPopup("Please enter mobile number to track!", true);
 
-            const res = await apiFetch(`/patient/track/${encodeURIComponent(mob.trim())}`);
+            const res = await fetchPatientTracking(mob.trim());
             const data = await res.json();
 
             if(res.ok) {
@@ -2403,7 +2415,7 @@
                 if (mobInput) {
                     showPopup("Fetching ticket data for " + mobInput + "...");
                     try {
-                        const res = await apiFetch(`/patient/track/${encodeURIComponent(mobInput)}`);
+                        const res = await fetchPatientTracking(mobInput);
                         if (res.ok) {
                             const trackData = await res.json();
                             if (trackData && trackData.patient_name) {
@@ -2433,7 +2445,10 @@
 
             for (let url of candidateUrls) {
                 try {
-                    const res = await fetch(url, {credentials:'omit',headers:{'X-Hospital-Pin':document.getElementById('rec_pass').value}});
+                    const staff = !document.getElementById('panel-reception').classList.contains('hidden');
+                    const proof = staff ? {'X-Hospital-Pin':document.getElementById('rec_pass').value}
+                        : {'X-Zivo-Checkout':document.getElementById('payment-reference')?.value || ''};
+                    const res = await fetch(url, {credentials:'omit',cache:'no-store',headers:proof});
                     const contentType = res.headers.get('content-type') || '';
                     if (res.ok && (contentType.includes('application/pdf') || contentType.includes('octet-stream'))) {
                         const blob = await res.blob();
@@ -2450,9 +2465,47 @@
         }
     </script>
 <script>
+function readSession(key){
+    try {return sessionStorage.getItem(key);} catch {return null;}
+}
+function writeSession(key, value){
+    try {if(value===null) sessionStorage.removeItem(key); else sessionStorage.setItem(key,value);} catch {}
+}
+function recoverySession(){
+    try {
+        const entry=JSON.parse(readSession('zivoRecovery'));
+        if(entry && /^[0-9a-f]{64}$/.test(entry.token) && Number.isInteger(entry.expires) && entry.expires*1000>Date.now()) return entry;
+    } catch {}
+    writeSession('zivoRecovery',null);
+    return null;
+}
+async function recoverPaymentStatus(){
+    const entry=recoverySession(), label=document.getElementById('payment-state');
+    if(!entry){clearInterval(window.zivoPaymentTimer);label.textContent='Saved status expired. Check your booking before paying again.';return;}
+    try {
+        const response=await apiFetch('/v2/payment/recovery-status',{method:'POST',headers:{'X-Zivo-Recovery':entry.token},cache:'no-store'});
+        if(document.getElementById('payment-reference').value || recoverySession()?.token!==entry.token)return;
+        if(response.status===404){writeSession('zivoRecovery',null);clearInterval(window.zivoPaymentTimer);label.textContent='Saved status unavailable. Check your booking before paying again.';return;}
+        if(!response.ok) throw Error('Recovery unavailable');
+        const data=await response.json();
+        if(document.getElementById('payment-reference').value || recoverySession()?.token!==entry.token)return;
+        label.textContent=data.state==='confirmed'?'Paid token #'+data.token_no+' · Use Track Token for your slip.':
+            data.state==='failed'?'Payment not confirmed. Check your booking before retrying.':
+            data.state==='review'?'Payment needs review. Do not pay again.':'Payment pending. Do not pay again.';
+        if(['confirmed','review','failed'].includes(data.state))clearInterval(window.zivoPaymentTimer);
+    } catch {if(!document.getElementById('payment-reference').value)label.textContent='Cannot check payment right now. Do not pay again.';}
+}
+document.addEventListener('DOMContentLoaded',()=>{
+    if(!recoverySession())return;
+    document.getElementById('payment-review').hidden=false;
+    document.getElementById('payment-link').hidden=true;
+    document.getElementById('payment-breakdown').textContent='Checking your recent checkout';
+    window.zivoPaymentTimer=setInterval(checkTestPayment,5000);
+    checkTestPayment();
+});
 async function checkTestPayment(){
     const ref=document.getElementById('payment-reference').value;
-    if(!ref)return;
+    if(!ref)return recoverPaymentStatus();
     const r=await apiFetch('/v2/payment/status/'+encodeURIComponent(ref));
     const d=await r.json();
     if(ref!==document.getElementById('payment-reference').value)return;
