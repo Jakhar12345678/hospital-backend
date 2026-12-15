@@ -25,10 +25,20 @@ qa/verify_pilot.py 3275b0987c07e0ccc051659cad8f8d3b29ab3fa5
 SOURCES
 mkdir "$dir/vendor"
 cd "$dir"
+mkdir "$dir/bin"
+if ! PATH=/usr/bin:/bin command -v pdftotext >/dev/null; then
+  env -i PATH=/usr/bin:/bin "$base" -m pip --disable-pip-version-check --no-input install --quiet --target "$dir/vendor" --no-deps pypdf==6.21.4
+  cat > "$dir/bin/pdftotext" <<'PDF_READER'
+#!/bin/sh
+[ "$#" = 2 ] && [ "$1" = - ] && [ "$2" = - ] || exit 2
+exec "$ZIVO_QA_PYTHON" -c 'import io,sys; from pypdf import PdfReader; r=PdfReader(io.BytesIO(sys.stdin.buffer.read())); print("\n".join(p.extract_text() for p in r.pages))'
+PDF_READER
+  chmod 700 "$dir/bin/pdftotext"
+fi
 if ! env -i PATH=/usr/bin:/bin PYTHONPATH="$vendor" "$base" -c 'import mongomock_motor, pytz' 2>/dev/null; then
   env -i PATH=/usr/bin:/bin "$base" -m pip --disable-pip-version-check --no-input install --quiet --target "$dir/vendor" --no-deps mongomock-motor==0.0.36 mongomock==4.3.0 sentinels==1.1.1 packaging==25.0 pytz==2025.2
 fi
-if env -i PATH=/usr/bin:/bin PYTHONPATH="$dir:$dir/vendor:$vendor" "$base" qa/verify_pilot.py > "$dir/qa.log" 2>&1; then
+if env -i PATH="$dir/bin:/usr/bin:/bin" ZIVO_QA_PYTHON="$base" PYTHONPATH="$dir:$dir/vendor:$vendor" "$base" qa/verify_pilot.py > "$dir/qa.log" 2>&1; then
   echo 'ZIVO PILOT QA PASS'
 else
   tail -n 14 "$dir/qa.log"
