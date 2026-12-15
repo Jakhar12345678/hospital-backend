@@ -1156,7 +1156,36 @@
             localDoctorsCache.forEach(d => { select.innerHTML += `<option value="${d.name}">${d.name} (${d.speciality})</option>`; });
         }
 
+        let displayedBookingPrice = null;
+        let bookingQuoteGeneration = 0;
+        function bookingPriceText(p) {
+            const rupees = n => "₹" + (n / 100).toFixed(2);
+            const extra = p.pricing_model !== "booking-v1" && p.gateway_fee > 0 ? " | Gateway: " + rupees(p.gateway_fee) : "";
+            return "Hospital OPD: " + rupees(p.hospital_fee) +
+                " | Zivo booking fee: " + rupees(p.zivo_fee) + extra +
+                " | Total: " + rupees(p.total ?? p.amount);
+        }
+        async function loadBookingPrice(city, hospital, doctor) {
+            const generation = ++bookingQuoteGeneration;
+            displayedBookingPrice = null;
+            const node = document.getElementById("card_doc_fees");
+            node.textContent = "Checking total booking price…";
+            const selection = JSON.stringify([city,hospital,doctor]);
+            try {
+                const params = new URLSearchParams({city, hospital_name:hospital, doctor_name:doctor});
+                const r = await apiFetch("/v2/payment/quote?" + params);
+                if (!r.ok) throw Error("Unavailable");
+                const price = await r.json();
+                if (generation !== bookingQuoteGeneration) return;
+                displayedBookingPrice = {selection, price};
+                node.textContent = bookingPriceText(price);
+            } catch {
+                if (generation === bookingQuoteGeneration) node.textContent = "Booking price unavailable. Select the doctor again.";
+            }
+        }
         function onDoctorSelect(docName) {
+            displayedBookingPrice = null;
+            ++bookingQuoteGeneration;
             if(!docName) {
                 document.getElementById('doc-info-card').classList.add('hidden');
                 return;
@@ -1167,7 +1196,7 @@
 
             document.getElementById('card_doc_name').innerText = doc.name;
             document.getElementById('card_doc_spec').innerText = doc.speciality;
-            document.getElementById('card_doc_fees').innerText = `OPD Fee: ₹${doc.opd_fees ?? 'Not set'}`;
+
             
             const st = document.getElementById('card_doc_status');
             if(doc.is_available ?? true) {
@@ -1180,7 +1209,7 @@
 
             const city = document.getElementById('sb_city').value;
             const hospName = document.getElementById('sb_hospital').value;
-            
+            loadBookingPrice(city, hospName, docName);
             apiFetch(`/meta/hospitals?city=${encodeURIComponent(city.trim())}`)
                 .then(r => r.json())
                 .then(hosps => {
@@ -1506,13 +1535,21 @@
                 patient_name: name, age: parseInt(age||0), gender, mobile, address: address || "N/A", status: "Unpaid"
             };
 
+            const reviewed = displayedBookingPrice;
+            if (!reviewed || reviewed.selection !== JSON.stringify([city,hosp,doc])) {
+                loadBookingPrice(city,hosp,doc);
+                return showPopup("Review the booking total, then continue again.", true);
+            }
             let checkoutKey = readSession('zivoCheckoutKey');
             if(!checkoutKey){checkoutKey=crypto.randomUUID();writeSession('zivoCheckoutKey',checkoutKey);}
-            const res = await apiFetch('/v2/payment/start', {method:'POST', headers:{'Content-Type':'application/json','Idempotency-Key':checkoutKey,'X-Zivo-Pricing':'itemized-v1'}, body:JSON.stringify(payload)});
+            const res = await apiFetch('/v2/payment/start', {method:'POST', headers:{'Content-Type':'application/json','Idempotency-Key':checkoutKey,'X-Zivo-Accepted-Price':reviewed.price.price_key}, body:JSON.stringify(payload)});
             const quote = await res.json();
-            if (!res.ok) return showPopup(String(quote.detail || 'Payment unavailable'), true);
+            if (!res.ok) {
+                if (res.status === 409) loadBookingPrice(city,hosp,doc);
+                return showPopup(String(quote.detail || 'Payment unavailable'), true);
+            }
             document.getElementById('payment-review').hidden = false;
-            document.getElementById('payment-breakdown').textContent = `Hospital: ₹${(quote.hospital_fee/100).toFixed(2)} | Gateway: ₹${(quote.gateway_fee/100).toFixed(2)} | Route: ₹${((quote.route_fee ?? 0)/100).toFixed(2)} | Zivo: ₹${(quote.zivo_fee/100).toFixed(2)} | Total: ₹${(quote.total/100).toFixed(2)}`;
+            document.getElementById('payment-breakdown').textContent = bookingPriceText(quote);
             document.getElementById('payment-link').onclick = () => {
                 if (!window.Razorpay) return showPopup("Checkout could not load. Check your connection.", true);
                 new Razorpay({key:quote.key_id,order_id:quote.order_id,amount:quote.total,currency:"INR",name:"Zivo",handler:()=>checkTestPayment()}).open();
