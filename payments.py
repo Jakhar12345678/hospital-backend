@@ -2,7 +2,7 @@
 import os, hmac, hashlib, json, uuid, datetime, re, time
 from decimal import Decimal, InvalidOperation, ROUND_CEILING
 import httpx
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Response
 
 
 def check_open(doctor, india_now):
@@ -117,10 +117,17 @@ def recovery_token(reference, expires):
     value = f"zivo/status-only-recovery/v1:{reference}:{expires}".encode()
     return hmac.new(secret.encode(), value, hashlib.sha256).hexdigest()
 
-def recovery_fields(reference):
-    expires = int(time.time()) + RECOVERY_SECONDS
-    token = recovery_token(reference, expires)
-    return {} if not token else {"recovery_expires": expires,
+def recovery_fields(reference, cutoff=None, booking_time=None):
+    now = int(time.time())
+    detail_expiry = now + RECOVERY_SECONDS
+    expiry = detail_expiry
+    if type(cutoff) is int and booking_time and booking_time.tzinfo:
+        midnight = datetime.datetime.combine(booking_time.date() + datetime.timedelta(days=1),
+                                              datetime.time.min, tzinfo=booking_time.tzinfo)
+        # Extend only the status-only view, not private details or PDF access.
+        expiry = max(detail_expiry, min(cutoff + 30 * 60, int(midnight.timestamp()), now + 16 * 3600))
+    token = recovery_token(reference, expiry)
+    return {} if not token else {"recovery_expires": expiry, "detail_expires": detail_expiry,
                                  "recovery_digest": hashlib.sha256(token.encode()).hexdigest()}
 
 def checkout_price(fee, platform, gateway_rate, route_rate):
@@ -283,7 +290,7 @@ def install(app, db, today, daily_key, india_now):
         slot = hashlib.sha256(json.dumps(q,sort_keys=True).encode()).hexdigest()
         retry_key = request.headers.get("Idempotency-Key","")[:128]
         ref = uuid.uuid4().hex
-        recovery = recovery_fields(ref)
+        recovery = recovery_fields(ref, cutoff_data["booking_cutoff"], now)
         await db.payment_intents.create_index("booking_slot",unique=True,sparse=True)
         if recovery:
             await db.payment_intents.create_index("recovery_digest",unique=True,sparse=True)
@@ -399,14 +406,29 @@ def install(app, db, today, daily_key, india_now):
         data = await db.payment_intents.find_one({
             "recovery_digest": hashlib.sha256(token.encode()).hexdigest(),
             "recovery_expires": {"$gt": int(time.time())}
-        }, {"_id": 0, "state": 1, "token_no": 1})
+        }, {"_id": 0, "state": 1, "token_no": 1, "payment_id": 1})
         if not data:
             return JSONResponse(missing, status_code=404, headers=headers)
-        return JSONResponse({"state": data["state"], "token_no": data.get("token_no")
-                             if data["state"] == "confirmed" else None}, headers=headers)
+        confirmed = data["state"] == "confirmed"
+        result = {"state": data["state"], "token_no": data.get("token_no") if confirmed else None}
+        if confirmed and isinstance(data.get("payment_id"), str):
+            fields = ("city", "hospital_name", "doctor_name", "booking_date", "created_at", "token_no", "status")
+            ticket = await db.appointments.find_one({"payment_id":data["payment_id"]},
+                {"_id":0, **{k:1 for k in fields}}) or {}
+            if all(ticket.get(k) for k in fields[:4]):
+                city, clinic, doctor_name, day = (ticket[k] for k in fields[:4])
+                active = await db.active_tokens.find_one({"id":daily_key(city,clinic,doctor_name,day)}) or {}
+                doctor = await db.doctors.find_one({"city":city,"hospital_name":clinic,"name":doctor_name}) or {}
+                normal = [v.strip().lower() for v in (city,clinic,doctor_name)]
+                emergency = await db.emergencies.find_one({"id":"_".join(normal)})
+                if emergency is None:
+                    emergency = await db.emergencies.find_one({"id":"_".join(normal[:2])})
+                result.update(await patient_queue_eta(db,ticket,doctor,india_now(),active.get("current",0),
+                    emergency=bool(emergency and emergency.get("active")),active=active))
+        return JSONResponse(result, headers=headers)
 
     @app.get('/api/v2/payment/status/{reference}')
-    async def status(reference: str):
+    async def status(reference: str, response: Response):
         p = await db.payment_intents.find_one({'_id':reference})
         if not p: raise HTTPException(404,'Unknown payment')
         if p["state"]=="confirmed" and p.get("settlement_status")!="settled" and p.get("order_id"):
@@ -440,7 +462,15 @@ def install(app, db, today, daily_key, india_now):
                 ticket["is_emergency"] = bool(emergency and emergency.get("active"))
                 ticket.update(await patient_queue_eta(db, ticket, doctor, india_now(), ticket["live_ongoing"],
                     emergency=ticket["is_emergency"], available=ticket["doctor_available"], active=active))
-        return {'ticket':ticket,'state':p['state'],'token_no':p.get('token_no'),'settlement_status':p.get('settlement_status','unknown')}
+        detail_expiry = p.get("detail_expires", p.get("recovery_expires", 0))
+        if ticket and (type(detail_expiry) is not int or detail_expiry <= int(time.time())):
+            # Still return the token/clock estimate for the same opaque reference,
+            # but no name, contact data, address, or appointment identifier.
+            keys = ("token_no","live_ongoing","doctor_available","is_emergency","estimated_turn_at","eta_state")
+            ticket = {k:ticket[k] for k in keys if k in ticket}
+        response.headers["Cache-Control"] = "no-store"
+        return {'ticket':ticket,'state':p['state'],'token_no':p.get('token_no'),
+                'settlement_status':p.get('settlement_status','unknown')}
 
 
 ROUTE_STAGES = {

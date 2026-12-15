@@ -579,8 +579,13 @@ async def checkout_booking(request, mobile=None):
     reference = request.headers.get("X-Zivo-Checkout", "")
     if db is None or not re.fullmatch(r"[0-9a-f]{32}", reference):
         raise booking_access_required()
+    now = int(time.time())
     intent = await db.payment_intents.find_one({
-        "_id": reference, "state": "confirmed", "recovery_expires": {"$gt": int(time.time())}
+        "_id": reference, "state": "confirmed",
+        "$or": [
+            {"detail_expires": {"$gt": now}},
+            {"detail_expires": {"$exists": False}, "recovery_expires": {"$gt": now}},
+        ],
     }, {"payment_id": 1})
     if not intent or not isinstance(intent.get("payment_id"), str):
         raise booking_access_required()
