@@ -20,7 +20,7 @@ fetch public/zivo_logo.png a1a549fa5f5263a2b426e4057cf84ebc046ad901
 # No credentials, production env, or provider connections are used.
 env -i HOME="$qa" PATH=/usr/bin:/bin PIP_CONFIG_FILE=/dev/null "$python" -m pip install --quiet --no-cache-dir --disable-pip-version-check \
     --only-binary=:all: --no-deps --target "$qa/deps" \
-    'mongomock==4.3.0' 'mongomock-motor==0.0.36' 'sentinels==1.1.1' 'packaging==26.4'
+    'mongomock==4.3.0' 'mongomock-motor==0.0.36' 'sentinels==1.1.1' 'packaging==26.4' 'pytz==2025.2'
 cat > 'verify.py' <<'ZIVO_QA_TEST_0'
 import asyncio,datetime,json,hashlib,hmac,os
 from unittest.mock import patch
