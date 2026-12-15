@@ -483,6 +483,11 @@ def validate_kyc(h):
     for key in {"business_pan","gst","owner_pan"} - required:
         h.pop(key,None)
 
+def route_requires_approval():
+    # Set explicitly when opening staffed onboarding; leave legacy services unchanged.
+    return os.getenv("ZIVO_ROUTE_REQUIRE_CLINIC_APPROVAL") == "1"
+
+
 async def resume_route(db, hospital_id):
     now = datetime.datetime.now(datetime.timezone.utc)
     lease = uuid.uuid4().hex
@@ -516,6 +521,10 @@ async def resume_route(db, hospital_id):
         h[field] = value
         return value
     try:
+        if route_requires_approval() and h.get("approval_status") != "approved":
+            if h.get("route_inflight") or h.get("route_status") == "provider_reconciliation_required":
+                return "provider_reconciliation_required"
+            return "clinic_approval_required"
         if h.get("route_inflight"):
             await checkpoint("route_status","provider_reconciliation_required")
             if not admin_route_diagnostic(h):
