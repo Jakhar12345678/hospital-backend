@@ -520,6 +520,8 @@ async def book_token(patient: PatientModel, request: Request):
                 "opd_fees": p_dict.get("opd_fees"),
                 "live_ongoing": current_live,
                 "wait_time_mins": estimated_wait_mins,
+                **await patient_queue_eta(db, p_dict, doctor, payment_india_now(), current_live,
+                    emergency=is_emergency, available=is_avail),
                 "is_emergency": is_emergency,
                 "doctor_available": is_avail
             }
@@ -563,6 +565,8 @@ async def book_token(patient: PatientModel, request: Request):
         "token_no": token_no,
         "live_ongoing": current_live,
         "wait_time_mins": estimated_wait_mins,
+        **patient_eta(doc, payment_india_now(), today_date, token_no, current_live,
+            estimated_wait_mins, emergency=is_emergency, available=is_avail, status=p_dict.get("status")),
         "is_emergency": is_emergency,
         "doctor_available": is_avail
     }
@@ -663,6 +667,8 @@ async def track_patient(mobile: str, request: Request, response: Response):
                     "token_no": patient.get("token_no", 1),
                     "live_ongoing": current_live,
                     "wait_time_mins": estimated_wait_mins,
+                    **await patient_queue_eta(db, patient, doctor, payment_india_now(), current_live,
+                        emergency=is_emergency, available=is_avail),
                     "current_status": "🚨 EMERGENCY" if is_emergency else patient.get("status", "Unpaid")
                 }
         except Exception as e:
@@ -1327,7 +1333,7 @@ from zoneinfo import ZoneInfo
 def payment_india_now(): return datetime.datetime.now(ZoneInfo('Asia/Kolkata'))
 def payment_today(): return payment_india_now().date().isoformat()
 def payment_daily_key(city,hospital,doctor,booking_date=None): return f"{city.strip().lower()}_{hospital.strip().lower()}_{doctor.strip().lower()}_{booking_date or payment_today()}"
-from payments import install
+from payments import install, patient_eta, patient_queue_eta
 if db is not None: install(app,db,payment_today,payment_daily_key,payment_india_now)
 
 @app.put("/api/admin/fee")

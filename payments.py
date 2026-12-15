@@ -21,6 +21,76 @@ def check_open(doctor, india_now):
     raise HTTPException(400, 'OPD booking closed')
 
 
+def patient_eta(doctor, now, booked_day, token, current, wait_mins, *, emergency=False,
+                available=True, status="Paid"):
+    from zoneinfo import ZoneInfo
+    result = {"estimated_turn_at": None, "eta_state": "unavailable"}
+    if status == "Cancelled":
+        return dict(result, eta_state="cancelled")
+    if not now.tzinfo:
+        return result
+    now = now.astimezone(ZoneInfo("Asia/Kolkata"))
+    if booked_day != now.date().isoformat():
+        return dict(result, eta_state="queue_ended")
+    if emergency:
+        return dict(result, eta_state="paused")
+    if not doctor or available is False or doctor.get("is_available") is False or status != "Paid":
+        return result
+    if type(token) is not int or token < 1 or type(current) is not int or current < 0:
+        return result
+    if current >= token:
+        return dict(result, eta_state="serving" if current == token else "called")
+    if type(wait_mins) is not int or wait_mins < 0 or wait_mins > 1440:
+        return result
+    schedule = doctor.get("opd_timing")
+    if not isinstance(schedule, dict):
+        return result
+    shift = schedule.get(now.strftime("%A").lower(), "")
+    parts = re.split(r"\s*[-–—]\s*", str(shift).strip(), maxsplit=1)
+    def boundary(value):
+        for fmt in ("%I:%M %p", "%I %p", "%H:%M", "%I:%M%p", "%I%p"):
+            try:
+                clock = datetime.datetime.strptime(value.strip().upper(), fmt).time()
+                return datetime.datetime.combine(now.date(), clock, tzinfo=now.tzinfo)
+            except ValueError:
+                continue
+    if len(parts) != 2:
+        return result
+    starts, closes = map(boundary, parts)
+    if starts is None or closes is None or not starts < closes or now >= closes:
+        return result
+    if wait_mins == 0 and now >= starts:
+        return dict(result, eta_state="next")
+    target = max(now, starts) + datetime.timedelta(minutes=wait_mins)
+    # Round up to a 5-minute slot without implying second-by-second accuracy.
+    slot = target.replace(second=0, microsecond=0)
+    if slot < target or slot.minute % 5:
+        slot += datetime.timedelta(minutes=5 - slot.minute % 5)
+    if slot.date() != now.date() or slot >= closes:
+        return result
+    return {"estimated_turn_at": slot.isoformat(timespec="minutes"), "eta_state": "estimated"}
+
+
+async def patient_queue_eta(db, appointment, doctor, now, current, *, emergency=False, available=True):
+    status = appointment.get("status")
+    token = appointment.get("token_no")
+    wait = None
+    keys = ("city","hospital_name","doctor_name","booking_date")
+    if (doctor and status == "Paid" and type(token) is int and type(current) is int
+            and current < token and not emergency and available is not False
+            and all(appointment.get(k) for k in keys)):
+        query = {k:appointment[k] for k in keys}
+        query.update(status="Paid", token_no={"$gt":current, "$lt":token})
+        waiting = await db.appointments.count_documents(query)
+        # The lower-numbered token currently being served also takes consultation time.
+        waiting += int(0 < current < token)
+        avg = doctor.get("avg_time_per_patient", 5)
+        if type(avg) is int and 0 < avg <= 1440:
+            wait = waiting * avg
+    return patient_eta(doctor, now, appointment.get("booking_date"), token, current, wait,
+                       emergency=emergency, available=available, status=status)
+
+
 RECOVERY_SECONDS = 15 * 60
 
 def recovery_token(reference, expires):
@@ -346,6 +416,13 @@ def install(app, db, today, daily_key, india_now):
                 doctor=await db.doctors.find_one({'city':ticket['city'],'hospital_name':ticket['hospital_name'],'name':ticket['doctor_name']}) or {}
                 ticket['wait_time_mins']=await db.appointments.count_documents(queue)*int(doctor.get('avg_time_per_patient',5))
                 ticket['doctor_available']=doctor.get('is_available',True)
+                parts = [str(ticket[k]).strip().lower() for k in ("city", "hospital_name", "doctor_name")]
+                emergency = await db.emergencies.find_one({"id":"_".join(parts)})
+                if emergency is None:
+                    emergency = await db.emergencies.find_one({"id":"_".join(parts[:2])})
+                ticket["is_emergency"] = bool(emergency and emergency.get("active"))
+                ticket.update(await patient_queue_eta(db, ticket, doctor, india_now(), ticket["live_ongoing"],
+                    emergency=ticket["is_emergency"], available=ticket["doctor_available"]))
         return {'ticket':ticket,'state':p['state'],'token_no':p.get('token_no'),'settlement_status':p.get('settlement_status','unknown')}
 
 

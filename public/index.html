@@ -203,8 +203,8 @@
                             <span id="modal_slip_live" class="text-emerald-700 font-extrabold font-mono text-sm block">#5</span>
                         </div>
                         <div>
-                            <span class="text-[10px] font-bold text-slate-400 uppercase block">Estimated Wait</span>
-                            <span id="modal_slip_wait" class="text-blue-700 font-extrabold block">~15 Mins</span>
+                            <span class="text-[10px] font-bold text-slate-400 uppercase block">Estimated consultation</span>
+                            <span id="modal_slip_wait" class="text-blue-700 font-extrabold block">Estimate unavailable</span>
                         </div>
                     </div>
                 </div>
@@ -420,8 +420,8 @@
                                 <span id="t_live" class="text-xl font-black text-amber-600 font-mono">#0</span>
                             </div>
                             <div>
-                                <span class="text-[10px] text-gray-500 block uppercase font-bold">Est. Wait</span>
-                                <span id="t_wait" class="text-xs font-black text-blue-600 uppercase mt-1 block">0 Mins</span>
+                                <span class="text-[10px] text-gray-500 block uppercase font-bold">Estimated consultation</span>
+                                <span id="t_wait" class="text-xs font-black text-blue-600 uppercase mt-1 block">Estimate unavailable</span>
                             </div>
                         </div>
 
@@ -494,8 +494,8 @@
                                     <span id="tr_live" class="font-black text-gray-900 font-mono text-base">#0</span>
                                 </div>
                                 <div>
-                                    <span class="text-[10px] text-gray-500 block uppercase font-bold">Est Wait</span>
-                                    <span id="tr_wait" class="font-black text-blue-600 font-mono text-xs">0 Mins</span>
+                                    <span class="text-[10px] text-gray-500 block uppercase font-bold">Estimated consultation</span>
+                                    <span id="tr_wait" class="font-black text-blue-600 font-mono text-xs">Estimate unavailable</span>
                                 </div>
                                 <div>
                                     <span class="text-[10px] text-gray-500 block uppercase font-bold">Status</span>
@@ -994,6 +994,8 @@
                         const res = await fetchPatientTracking(currentTicketData.mobile);
                         if (res.ok) {
                             const data = await res.json();
+                            currentTicketData = {...currentTicketData,...data};
+                            refreshSlipEta(data);
                             document.getElementById('t_live').innerText = `#${data.live_ongoing}`;
                             const isEm = data.is_emergency || data.wait_time_mins === "Doctor in Emergency" || data.wait_time_mins === "EMERGENCY";
                             const waitEl = document.getElementById('t_wait');
@@ -1019,7 +1021,7 @@
                                 }
                             } else {
                                 if (waitEl) {
-                                    waitEl.innerText = `${data.wait_time_mins} Mins`;
+                                    waitEl.innerText = patientEtaText(data);
                                     waitEl.className = "text-xs font-black text-blue-600 uppercase mt-1 block";
                                 }
                                 if (slipDocBadge) {
@@ -1042,6 +1044,7 @@
                         if (res.ok) {
                             const data = await res.json();
                             trackedTicketData = data;
+                            refreshSlipEta(data);
                             document.getElementById('tr_live').innerText = `#${data.live_ongoing}`;
                             const isEm = data.is_emergency || data.wait_time_mins === "Doctor in Emergency" || data.wait_time_mins === "EMERGENCY";
                             const trWaitEl = document.getElementById('tr_wait');
@@ -1067,7 +1070,7 @@
                                 }
                             } else {
                                 if (trWaitEl) {
-                                    trWaitEl.innerText = `${data.wait_time_mins} Mins`;
+                                    trWaitEl.innerText = patientEtaText(data);
                                     trWaitEl.className = "font-black text-blue-600 font-mono";
                                 }
                                 if (trAvailEl) {
@@ -1642,7 +1645,7 @@
                     waitEl.innerText = "🔴 Doctor Not Available Today";
                     waitEl.className = "text-xs font-black text-rose-600 uppercase mt-1 block";
                 } else {
-                    waitEl.innerText = `${data.wait_time_mins} Mins`;
+                    waitEl.innerText = patientEtaText(data);
                     waitEl.className = "text-xs font-black text-blue-600 uppercase mt-1 block";
                 }
 
@@ -1681,6 +1684,31 @@
             } else {
                 showPopup(data.detail || "Failed to cancel token.", true);
             }
+        }
+
+        function patientEtaText(data) {
+            if (!data) return 'Estimate unavailable';
+            if (data.current_status === 'Cancelled' || data.status === 'Cancelled' || data.eta_state === 'cancelled')
+                return 'Token cancelled';
+            if (data.is_emergency || data.eta_state === 'paused') return 'Queue paused: doctor in emergency';
+            if (data.doctor_available === false) return 'Doctor not available';
+            if (data.eta_state === 'serving') return 'Now serving your token';
+            if (data.eta_state === 'called') return 'Token already called';
+            if (data.eta_state === 'next') return 'Next in queue';
+            if (data.eta_state === 'queue_ended') return 'This day’s queue has ended';
+            const raw = data.estimated_turn_at;
+            if (data.eta_state !== 'estimated' || typeof raw !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}\+05:30$/.test(raw))
+                return 'Estimate unavailable';
+            const time = new Date(raw);
+            if (!Number.isFinite(time.getTime())) return 'Estimate unavailable';
+            return 'Around ' + new Intl.DateTimeFormat('en-IN', {
+                timeZone:'Asia/Kolkata', hour:'numeric', minute:'2-digit', hour12:true
+            }).format(time).toUpperCase() + ' IST';
+        }
+        function refreshSlipEta(data) {
+            if (!modalCurrentData || !data.apt_id || modalCurrentData.apt_id !== data.apt_id) return;
+            modalCurrentData = {...modalCurrentData,...data};
+            document.getElementById('modal_slip_wait').innerText = patientEtaText(data);
         }
 
         function fetchPatientTracking(mobile) {
@@ -1748,7 +1776,7 @@
                     trWaitEl.innerText = "🔴 Doctor Not Available Today";
                     trWaitEl.className = "font-black text-rose-600 font-mono text-xs";
                 } else {
-                    trWaitEl.innerText = `${data.wait_time_mins} Mins`;
+                    trWaitEl.innerText = patientEtaText(data);
                     trWaitEl.className = "font-black text-blue-600 font-mono";
                 }
 
@@ -1975,7 +2003,7 @@
             const nowStr = new Date().toLocaleString([], { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
             document.getElementById('modal_slip_datetime').innerText = data.booking_date ? `${data.booking_date}` : nowStr;
             document.getElementById('modal_slip_live').innerText = `#${data.current_live || 1}`;
-            document.getElementById('modal_slip_wait').innerText = data.exp_wait || '~10 Mins';
+            document.getElementById('modal_slip_wait').innerText = patientEtaText(data);
 
             const modal = document.getElementById('token-slip-modal');
             modal.classList.remove('hidden');
