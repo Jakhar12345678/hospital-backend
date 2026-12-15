@@ -43,11 +43,38 @@ def checkout_price(fee, platform, gateway_rate, route_rate):
     return {"amount": total, "gateway_fee": total - base, "route_fee": route_fee}
 
 
+def booking_fee_enabled(hospital):
+    ids = {v.strip() for v in os.getenv("ZIVO_BOOKING_FEE_CLINIC_IDS", "").split(",") if v.strip()}
+    return str(hospital["_id"]) in ids
+
+
+async def booking_quote(db, hospital, doctor):
+    try:
+        fee = int(Decimal(str(doctor["opd_fees"])) * 100)
+        if fee <= 0:
+            raise ValueError()
+        if booking_fee_enabled(hospital):
+            platform = (fee * 5 + 50) // 100
+            return dict(hospital_fee=fee, zivo_fee=platform, amount=fee+platform,
+                        gateway_fee=0, route_fee=0, pricing_model="booking-v1")
+        settings = await db.settings.find_one({"_id":"checkout"}) or {}
+        platform = int(settings.get("zivo_fee", os.getenv("ZIVO_FEE_PAISE","0")))
+        rate = Decimal(os.getenv("ZIVO_GATEWAY_RATE", "0"))
+        return dict(hospital_fee=fee, zivo_fee=platform, pricing_model="legacy",
+                    **checkout_price(fee, platform, rate, Decimal("0")))
+    except (ArithmeticError, ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(503, "Invalid fee configuration") from exc
+
+
+def booking_price_key(price):
+    return f'{price["pricing_model"]}:{price["hospital_fee"]}:{price["zivo_fee"]}:{price["amount"]}'
+
+
 def quote(intent):
     fee = intent["hospital_fee"]
     platform = intent["zivo_fee"]
     total = intent["amount"]
-    result = {"reference":intent["_id"],"order_id":intent["order_id"],"key_id":os.getenv("RAZORPAY_KEY_ID"),"hospital_fee":fee,"zivo_fee":platform,"gateway_fee":intent.get("gateway_fee",total-fee-platform),"route_fee":intent.get("route_fee",0),"total":total}
+    result = {"reference":intent["_id"],"order_id":intent["order_id"],"key_id":os.getenv("RAZORPAY_KEY_ID"),"hospital_fee":fee,"zivo_fee":platform,"gateway_fee":intent.get("gateway_fee",total-fee-platform),"route_fee":intent.get("route_fee",0),"pricing_model":intent.get("pricing_model","legacy"),"total":total}
     expires = intent.get("recovery_expires", 0)
     token = recovery_token(intent["_id"], expires) if expires > time.time() else None
     if token and hmac.compare_digest(hashlib.sha256(token.encode()).hexdigest(), intent.get("recovery_digest", "")):
@@ -108,6 +135,23 @@ def install(app, db, today, daily_key, india_now):
         if not result: raise HTTPException(404,"Matching checkout unavailable")
         return {"state":result["state"]}
 
+    def match(value):
+        return {'$regex':'^'+re.escape(value.strip())+'$','$options':'i'}
+
+    @app.get('/api/v2/payment/quote')
+    async def preview_quote(city: str, hospital_name: str, doctor_name: str):
+        from fastapi.responses import JSONResponse
+        hospital = await db.hospitals.find_one({
+            "city":match(city), "name":match(hospital_name),
+            "approval_status":{"$nin":["pending","rejected","suspended"]}})
+        doctor = await db.doctors.find_one({"city":match(city), "hospital_name":match(hospital_name),
+                                           "name":match(doctor_name)})
+        if not hospital or not doctor:
+            raise HTTPException(404,"Doctor unavailable")
+        price = await booking_quote(db, hospital, doctor)
+        return JSONResponse({**price, "price_key":booking_price_key(price)},
+                            headers={"Cache-Control": "no-store"})
+
     @app.post('/api/v2/payment/start')
     async def start(request: Request):
         p = await request.json()
@@ -121,7 +165,6 @@ def install(app, db, today, daily_key, india_now):
         q['booking_date'] = today()
         if await db.appointments.find_one(q):
             raise HTTPException(409,'Booking already exists')
-        def match(value): return {'$regex':'^'+re.escape(value)+'$','$options':'i'}
         hospital = await db.hospitals.find_one({'city':match(p['city']),'name':match(p['hospital_name']),'approval_status':{'$nin':['pending','rejected','suspended']}})
         if not hospital or not hospital.get('linked_account_id'): raise HTTPException(409,'Hospital payment account not ready')
         if await activation(db,hospital) != "activated":
@@ -133,24 +176,10 @@ def install(app, db, today, daily_key, india_now):
         if not doctor or doctor.get('opd_fees') is None:
             raise HTTPException(400,'Doctor fee must be configured')
         check_open(doctor,india_now)
-        fee = int(Decimal(str(doctor['opd_fees']))*100)
-        settings = await db.settings.find_one({'_id':'checkout'}) or {}
-        platform = int(settings.get('zivo_fee',os.getenv('ZIVO_FEE_PAISE','0')))
-        itemized = os.getenv("ZIVO_ITEMIZED_ROUTE_PRICING") == "test"
-        if itemized:
-            if not os.getenv("RAZORPAY_KEY_ID", "").startswith("rzp_test_"):
-                raise HTTPException(503, "Itemized pricing is available in Test Mode only")
-            if request.headers.get("X-Zivo-Pricing") != "itemized-v1":
-                raise HTTPException(409, "Refresh Zivo to review the full checkout price")
-        try:
-            rate = Decimal(os.getenv("ZIVO_GATEWAY_RATE", "0"))
-            route_rate = Decimal(os.environ["ZIVO_ROUTE_FEE_RATE"]) if itemized else Decimal("0")
-            if itemized and (not route_rate.is_finite() or route_rate <= 0 or not rate.is_finite() or rate <= 0):
-                raise ValueError("Missing test fee rates")
-            price = checkout_price(fee, platform, rate, route_rate)
-        except (InvalidOperation, KeyError, ValueError, OverflowError) as exc:
-            raise HTTPException(503, "Invalid fee configuration") from exc
-        total = price["amount"]
+        price = await booking_quote(db, hospital, doctor)
+        fee, total = price["hospital_fee"], price["amount"]
+        if price["pricing_model"] == "booking-v1" and request.headers.get("X-Zivo-Accepted-Price") != booking_price_key(price):
+            raise HTTPException(409, "Booking price changed or was not reviewed. Review the total before continuing.")
         from pymongo.errors import DuplicateKeyError
         key = os.getenv("RAZORPAY_KEY_SECRET")
         if not key or not os.getenv("RAZORPAY_KEY_ID"): raise HTTPException(503,"Configure Razorpay credentials")
@@ -163,7 +192,7 @@ def install(app, db, today, daily_key, india_now):
         if recovery:
             await db.payment_intents.create_index("recovery_digest",unique=True,sparse=True)
         try:
-            await db.payment_intents.insert_one({"_id":ref,"booking_slot":slot,"retry_key":retry_key,"patient":p,"date":q["booking_date"],"hospital_fee":fee,"zivo_fee":platform,**price,"state":"creating","linked_account_id":hospital["linked_account_id"],**recovery})
+            await db.payment_intents.insert_one({"_id":ref,"booking_slot":slot,"retry_key":retry_key,"patient":p,"date":q["booking_date"],**price,"state":"creating","linked_account_id":hospital["linked_account_id"],**recovery})
         except DuplicateKeyError:
             prior = await db.payment_intents.find_one({"booking_slot":slot})
             if not prior or not retry_key or not hmac.compare_digest(retry_key,prior.get("retry_key","")) or not prior.get("order_id"):
@@ -181,7 +210,7 @@ def install(app, db, today, daily_key, india_now):
             await db.payment_intents.update_one(unmapped,{"$set":{"state":"order_unknown","review_reason":"order_creation_uncertain"}})
             raise HTTPException(503,"Checkout awaits provider reconciliation") from None
         await db.payment_intents.update_one(unmapped,{"$set":{"order_id":order["id"],"state":"pending","settlement_status":"pending"}})
-        return quote({"_id":ref,"order_id":order["id"],"hospital_fee":fee,"zivo_fee":platform,**price,**recovery})
+        return quote({"_id":ref,"order_id":order["id"],**price,**recovery})
 
     @app.post('/api/v2/payment/webhook')
     async def webhook(request: Request):
@@ -216,6 +245,8 @@ def install(app, db, today, daily_key, india_now):
             key = daily_key(p['city'],p['hospital_name'],p['doctor_name'])
             counter = await db.counters.find_one_and_update({'id':key},{'$inc':{'seq':1}},upsert=True,return_document=True,session=session)
             p.update(opd_fees=fresh['hospital_fee']/100,status='Paid',token_no=counter['seq'],booking_date=fresh['date'],month_year=fresh['date'][:7],created_at=india_now().isoformat(),payment_id=payment['id'])
+            if fresh.get("pricing_model") == "booking-v1":
+                p.update(booking_fee_paise=fresh["zivo_fee"], paid_total_paise=fresh["amount"])
             await db.appointments.insert_one(p,session=session)
             await db.payment_intents.update_one({'_id':fresh['_id']},{'$set':{'state':'confirmed','token_no':p['token_no'],'payment_id':payment['id']}},session=session)
         async with await db.client.start_session() as session:
