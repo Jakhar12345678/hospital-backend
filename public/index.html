@@ -1388,6 +1388,8 @@
         }
 
         async function addDoctor() {
+            const saveButton = document.getElementById('add-doc-submit-btn');
+            if (saveButton.disabled) return;
             const docId = document.getElementById('edit_doctor_id').value;
             const payload = {
                 city: document.getElementById('doc_h_city').value,
@@ -1419,29 +1421,46 @@
                 method = 'PUT';
             }
 
-            const res = await apiFetch(endpoint, {
-                method: method,
-                headers: {'Content-Type': 'application/json','X-Hospital-Pin':pin},
-                body: JSON.stringify(payload)
-            });
-            const data = await res.json();
-
-            if(res.ok) {
-                showPopup(docId ? "Doctor Profile updated successfully! 🩺" : "Doctor added. Admin verification is required before patients can book. 🩺");
+            saveButton.disabled = true;
+            try {
+                const res = await apiFetch(endpoint, {
+                    method, headers: {'Content-Type':'application/json','X-Hospital-Pin':pin},
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) return showPopup(typeof data.detail === 'string' ? data.detail : "Check the doctor details and try again.", true);
                 resetDoctorForm();
-                loadDoctorsListForSetup();
-            } else { 
-                showPopup(data.detail || "Operation failed.", true); 
+                const loaded = await loadDoctorsListForSetup(pin, true);
+                showPopup(loaded
+                    ? (docId ? "Doctor profile updated." : "Doctor profile saved.")
+                    : "Doctor profile saved. Refresh the doctor list to see it.");
+            } catch {
+                showPopup("Could not confirm the save. Check the doctor list before trying again.", true);
+            } finally {
+                saveButton.disabled = false;
             }
         }
 
-        async function loadDoctorsListForSetup() {
+        async function loadDoctorsListForSetup(savedPin = '', silent = false) {
             const city = document.getElementById('doc_h_city').value;
             const hosp = document.getElementById('doc_h_name').value;
             if(!city || !hosp) return showPopup("Please enter Target City and Target Hospital Name first!", true);
 
-            const res = await apiFetch(`/meta/doctors?city=${encodeURIComponent(city.trim())}&hospital_name=${encodeURIComponent(hosp.trim())}&include_pending=true`,{headers:{"X-Hospital-Pin":prompt("Hospital security PIN")||""}});
-            localDoctorsCache = await res.json();
+            const pin = savedPin || prompt("Hospital security PIN");
+            if (!pin) return false;
+            let data;
+            try {
+                const res = await apiFetch(`/meta/doctors?city=${encodeURIComponent(city.trim())}&hospital_name=${encodeURIComponent(hosp.trim())}&include_pending=true`,{headers:{"X-Hospital-Pin":pin}});
+                data = await res.json();
+                if (!res.ok || !Array.isArray(data)) {
+                    if (!silent) showPopup(typeof data?.detail === 'string' ? data.detail : "Could not load the doctor list.", true);
+                    return false;
+                }
+            } catch {
+                if (!silent) showPopup("Could not load the doctor list.", true);
+                return false;
+            }
+            localDoctorsCache = data;
             
             const container = document.getElementById('setup-doctors-list-box');
             const tbody = document.getElementById('setup-doctors-table-body');
@@ -1468,12 +1487,14 @@
                 });
             }
             container.classList.remove('hidden');
-            showPopup(`Loaded ${localDoctorsCache.length} doctors`);
+            if (!silent) showPopup(`Loaded ${localDoctorsCache.length} doctors`);
+            return true;
         }
 
         function triggerEditDoctor(id) {
             const d = localDoctorsCache.find(x => x.id === id);
             if(!d) return;
+            document.getElementById('new_doctor_pin').value = '';
             document.getElementById('edit_doctor_id').value = d.id;
             document.getElementById('doc_name').value = d.name;
             document.getElementById('doc_spec').value = d.speciality;
@@ -1507,6 +1528,7 @@
         }
 
         function resetDoctorForm() {
+            document.getElementById('new_doctor_pin').value = '';
             document.getElementById('edit_doctor_id').value = "";
             document.getElementById('doc_name').value = "";
             document.getElementById('doc_spec').value = "";
