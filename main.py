@@ -281,7 +281,28 @@ async def update_hospital(hospital_id:str,hospital:HospitalUpdateModel,request:R
 @app.post('/api/doctor/add')
 @app.post('/doctor/add')
 async def add_doctor(doctor:DoctorModel,request:Request):
-    h=await hospital_auth(request,doctor.city,doctor.hospital_name); x=doctor.model_dump(exclude_none=True); x.update(city=h['city'],hospital_name=h['name']); await require_db().doctors.insert_one(x); return {'status':'success'}
+    from hashlib import sha256
+    from pymongo.errors import DuplicateKeyError
+
+    h = await hospital_auth(request, doctor.city, doctor.hospital_name)
+    doctors = require_db().doctors
+    name = doctor.name.strip()
+    if not name:
+        raise HTTPException(400, "Doctor name is required")
+    identity = {"city": exact(h["city"]), "hospital_name": exact(h["name"]), "name": exact(name)}
+    # Preserve legacy doctor IDs: first check existing name-based queues.
+    if await doctors.find_one(identity, {"_id": 1}):
+        raise HTTPException(409, "Doctor already exists. Load the doctor list to edit.")
+    # MongoDB's built-in unique _id also protects simultaneous retries.
+    doctor_id = ObjectId(sha256(f"doctor:{h['_id']}:{name.casefold()}".encode()).hexdigest()[:24])
+    x = doctor.model_dump(exclude_none=True)
+    x.update(_id=doctor_id, city=h["city"], hospital_name=h["name"], name=name)
+    try:
+        await doctors.insert_one(x)
+    except DuplicateKeyError:
+        raise HTTPException(409, "Doctor already exists. Load the doctor list to edit.") from None
+    return {"status": "success"}
+
 @app.put('/api/doctor/update/{doctor_id}')
 @app.put('/doctor/update/{doctor_id}')
 async def update_doctor(doctor_id:str,doctor:DoctorModel,request:Request):
@@ -305,11 +326,12 @@ def admin_auth(request):
 async def admin_page(): return FileResponse(os.path.join(os.path.dirname(__file__),'admin.html'),headers={'Cache-Control':'no-store'})
 @app.get('/api/admin/hospitals')
 async def admin_list(request:Request):
-    from payments import admin_route_diagnostic
+    from payments import admin_route_diagnostic, route_requires_approval
     admin_auth(request)
     return [dict(public_hospital(h),linked_account_id=h.get('linked_account_id',''),
                  route_diagnostic=admin_route_diagnostic(h),
                  route_can_retry=bool(h.get('route_consent') and not h.get('route_inflight')
+                     and (not route_requires_approval() or h.get('approval_status') == 'approved')
                      and (h.get('linked_account_id') or str(h.get('address_line2') or '').strip())
                      and h.get('route_status') != 'provider_reconciliation_required'))
             for h in await require_db().hospitals.find({}).to_list(None)]
@@ -326,8 +348,14 @@ async def admin_decide(hospital_id:str,decision:str,request:Request):
             return {'route_status':state,'route_diagnostic':None}
         saved = await d.hospitals.find_one({'_id':h['_id']})
         return {'route_status':state,'route_diagnostic':admin_route_diagnostic(saved or {})}
-    r=await require_db().hospitals.update_one(id_query(hospital_id),{'$set':{'approval_status':decision}})
+    from payments import resume_route, route_requires_approval
+    d = require_db()
+    r = await d.hospitals.update_one(id_query(hospital_id), {'$set': {'approval_status':decision}})
     if not r.matched_count: raise HTTPException(404,'Hospital not found')
+    if decision == 'approved' and route_requires_approval():
+        h = await d.hospitals.find_one(id_query(hospital_id))
+        if h and h.get('route_consent') and (h.get('linked_account_id') or str(h.get('address_line2') or '').strip()):
+            return {'status':'success', 'route_status':await resume_route(d,h['_id'])}
     return {'status':'success'}
 
 # Helper functions for hospital-wide emergency and doctor status synchronization
@@ -1246,6 +1274,13 @@ async def download_token_slip_pdf(
             ["Recorded OPD fee:", fee_label(patient), "", ""],
             ["Emergency Status:", "🚨 ACTIVE EMERGENCY" if is_emergency else "🟢 Normal OPD Queue", "Token Status:", p_status]
         ]
+
+        booking_fee = patient.get("booking_fee_paise")
+        paid_total = patient.get("paid_total_paise")
+        if type(booking_fee) is int and type(paid_total) is int and 0 <= booking_fee <= paid_total:
+            from decimal import Decimal
+            grid_data.append(["Zivo booking fee:", f"INR {Decimal(booking_fee)/100:.2f}",
+                              "Total paid:", f"INR {Decimal(paid_total)/100:.2f}"])
 
         t_grid = Table(grid_data, colWidths=[110, 150, 120, 140])
         t_grid.setStyle(TableStyle([
