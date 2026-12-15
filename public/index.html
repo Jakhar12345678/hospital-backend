@@ -1695,6 +1695,7 @@
             if (data.eta_state === 'serving') return 'Now serving your token';
             if (data.eta_state === 'called') return 'Token already called';
             if (data.eta_state === 'next') return 'Next in queue';
+            if (data.eta_state === 'delayed') return 'Queue delayed. Updated time unavailable.';
             if (data.eta_state === 'queue_ended') return 'This day’s queue has ended';
             const raw = data.estimated_turn_at;
             if (data.eta_state !== 'estimated' || typeof raw !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}\+05:30$/.test(raw))

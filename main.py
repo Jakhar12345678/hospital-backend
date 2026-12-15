@@ -639,7 +639,7 @@ async def track_patient(mobile: str, request: Request, response: Response):
                 is_avail = await get_persisted_doctor_available(norm_city, clean_hosp, clean_doc)
 
                 doctor = await db.doctors.find_one({"city": patient["city"], "hospital_name": patient["hospital_name"], "name": patient["doctor_name"]})
-                key = payment_daily_key(norm_city,clean_hosp,clean_doc)
+                key = payment_daily_key(norm_city,clean_hosp,clean_doc,patient.get("booking_date"))
                 active_token_doc = await db.active_tokens.find_one({"id": key})
                 current_live = active_token_doc["current"] if active_token_doc else 0
 
@@ -668,7 +668,7 @@ async def track_patient(mobile: str, request: Request, response: Response):
                     "live_ongoing": current_live,
                     "wait_time_mins": estimated_wait_mins,
                     **await patient_queue_eta(db, patient, doctor, payment_india_now(), current_live,
-                        emergency=is_emergency, available=is_avail),
+                        emergency=is_emergency, available=is_avail, active=active_token_doc),
                     "current_status": "🚨 EMERGENCY" if is_emergency else patient.get("status", "Unpaid")
                 }
         except Exception as e:
@@ -806,7 +806,9 @@ async def reception_action(
                 if not next_paid:
                     return {"status":"success","live_ongoing":start_search-1,"message":"No more paid tokens today"}
                 next_num = next_paid["token_no"]
-                await db.active_tokens.update_one({"id": key}, {"$set": {"current": next_num}}, upsert=True)
+                await db.active_tokens.update_one({"id": key}, {"$set": {
+                    "current": next_num, "called_at": payment_india_now().isoformat()
+                }}, upsert=True)
                 mem_db["active_tokens"][key] = next_num
                 mem_db["active_tokens"][f"{clean_city}_{clean_hosp_l}"] = next_num
                 return {"status": "success", "live_ongoing": next_num, "message": f"Token #{next_num} Called!"}

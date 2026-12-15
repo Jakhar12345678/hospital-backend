@@ -22,7 +22,7 @@ def check_open(doctor, india_now):
 
 
 def patient_eta(doctor, now, booked_day, token, current, wait_mins, *, emergency=False,
-                available=True, status="Paid"):
+                available=True, status="Paid", anchor=None):
     from zoneinfo import ZoneInfo
     result = {"estimated_turn_at": None, "eta_state": "unavailable"}
     if status == "Cancelled":
@@ -61,17 +61,20 @@ def patient_eta(doctor, now, booked_day, token, current, wait_mins, *, emergency
         return result
     if wait_mins == 0 and now >= starts:
         return dict(result, eta_state="next")
-    target = max(now, starts) + datetime.timedelta(minutes=wait_mins)
+    target = max(anchor or starts, starts) + datetime.timedelta(minutes=wait_mins)
     # Round up to a 5-minute slot without implying second-by-second accuracy.
     slot = target.replace(second=0, microsecond=0)
     if slot < target or slot.minute % 5:
         slot += datetime.timedelta(minutes=5 - slot.minute % 5)
     if slot.date() != now.date() or slot >= closes:
         return result
+    if slot < now:
+        return dict(result, eta_state="delayed")
     return {"estimated_turn_at": slot.isoformat(timespec="minutes"), "eta_state": "estimated"}
 
 
-async def patient_queue_eta(db, appointment, doctor, now, current, *, emergency=False, available=True):
+async def patient_queue_eta(db, appointment, doctor, now, current, *, emergency=False,
+                            available=True, active=None):
     status = appointment.get("status")
     token = appointment.get("token_no")
     wait = None
@@ -87,8 +90,22 @@ async def patient_queue_eta(db, appointment, doctor, now, current, *, emergency=
         avg = doctor.get("avg_time_per_patient", 5)
         if type(avg) is int and 0 < avg <= 1440:
             wait = waiting * avg
+    def parse_time(raw):
+        if not isinstance(raw, str):
+            return None
+        try:
+            value = datetime.datetime.fromisoformat(raw)
+            return value if value.tzinfo and value <= now else None
+        except ValueError:
+            return None
+    anchor = (parse_time((active or {}).get("called_at")) if current
+              else parse_time(appointment.get("created_at")))
+    # Older queue records do not have a call timestamp. Wait for a new call
+    # rather than slipping the clock-time promise by every polling interval.
+    if current and anchor is None:
+        wait = None
     return patient_eta(doctor, now, appointment.get("booking_date"), token, current, wait,
-                       emergency=emergency, available=available, status=status)
+                       emergency=emergency, available=available, status=status, anchor=anchor)
 
 
 RECOVERY_SECONDS = 15 * 60
@@ -422,7 +439,7 @@ def install(app, db, today, daily_key, india_now):
                     emergency = await db.emergencies.find_one({"id":"_".join(parts[:2])})
                 ticket["is_emergency"] = bool(emergency and emergency.get("active"))
                 ticket.update(await patient_queue_eta(db, ticket, doctor, india_now(), ticket["live_ongoing"],
-                    emergency=ticket["is_emergency"], available=ticket["doctor_available"]))
+                    emergency=ticket["is_emergency"], available=ticket["doctor_available"], active=active))
         return {'ticket':ticket,'state':p['state'],'token_no':p.get('token_no'),'settlement_status':p.get('settlement_status','unknown')}
 
 
