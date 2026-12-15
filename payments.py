@@ -86,7 +86,7 @@ def quote(intent):
         result.update(recovery_token=token, recovery_expires=expires)
     return result
 
-def install(app, db, today, daily_key, india_now):
+def install(app, db, today, daily_key, india_now, pilot=None):
     async def gateway(method, path, data=None):
         key = os.getenv('RAZORPAY_KEY_ID', '')
         secret = os.getenv('RAZORPAY_KEY_SECRET', '')
@@ -159,7 +159,10 @@ def install(app, db, today, daily_key, india_now):
 
     @app.post('/api/v2/payment/start')
     async def start(request: Request):
+        if pilot is not None:
+            pilot.authorize(request, india_now(), starting=True)
         p = await request.json()
+        if not isinstance(p, dict): raise HTTPException(400, "Invalid booking details")
         fields = ('city','hospital_name','doctor_name','patient_name','mobile','age','gender','address')
         p = {k:p.get(k,'') for k in fields}
         if not all(isinstance(p[k],str) and p[k].strip() for k in fields[:5]):
@@ -172,6 +175,8 @@ def install(app, db, today, daily_key, india_now):
             raise HTTPException(409,'Booking already exists')
         hospital = await db.hospitals.find_one({'city':match(p['city']),'name':match(p['hospital_name']),'approval_status':{'$nin':['pending','rejected','suspended']}})
         if not hospital or not hospital.get('linked_account_id'): raise HTTPException(409,'Hospital payment account not ready')
+        if pilot is not None and (str(hospital["_id"]) != pilot.clinic_id or hospital["linked_account_id"] != pilot.recipient):
+            raise HTTPException(404, "Pilot booking unavailable")
         if await activation(db,hospital) != "activated":
             raise HTTPException(409,"Hospital payment account activation pending")
         doctor = await db.doctors.find_one({'city':match(p['city']),'hospital_name':match(p['hospital_name']),'name':match(p['doctor_name'])})
@@ -180,13 +185,17 @@ def install(app, db, today, daily_key, india_now):
             q.update(hospital_name=hospital['name'],doctor_name=doctor['name'])
         if not doctor or doctor.get('opd_fees') is None:
             raise HTTPException(400,'Doctor fee must be configured')
+        if pilot is not None and str(doctor["_id"]) != pilot.doctor_id:
+            raise HTTPException(404, "Pilot booking unavailable")
         now = india_now()
         if q["booking_date"] != now.date().isoformat():
             raise HTTPException(409, "Booking day changed. Review availability again.")
         deadline = check_open(doctor, lambda: now)
-        cutoff_data = {"booking_cutoff": int(deadline.timestamp()), "doctor_id": doctor["_id"]}
+        cutoff_data = {"booking_cutoff": min(int(deadline.timestamp()), pilot.deadline) if pilot is not None else int(deadline.timestamp()), "doctor_id": doctor["_id"]}
         price = await booking_quote(db, hospital, doctor)
         fee, total = price["hospital_fee"], price["amount"]
+        if pilot is not None:
+            pilot.validate_price(price, now)
         if price["pricing_model"] == "booking-v1" and request.headers.get("X-Zivo-Accepted-Price") != booking_price_key(price):
             raise HTTPException(409, "Booking price changed or was not reviewed. Review the total before continuing.")
         from pymongo.errors import DuplicateKeyError
@@ -195,17 +204,20 @@ def install(app, db, today, daily_key, india_now):
         # A unique booking slot and an independent opaque public reference.
         slot = hashlib.sha256(json.dumps(q,sort_keys=True).encode()).hexdigest()
         retry_key = request.headers.get("Idempotency-Key","")[:128]
-        ref = uuid.uuid4().hex
-        recovery = recovery_fields(ref)
+        ref = pilot.reference if pilot is not None else uuid.uuid4().hex
+        recovery = recovery_fields(ref) if pilot is None else {}
+        tag = {"deployment_pilot": pilot.reference} if pilot is not None else {}
         await db.payment_intents.create_index("booking_slot",unique=True,sparse=True)
         if recovery:
             await db.payment_intents.create_index("recovery_digest",unique=True,sparse=True)
-        if india_now() >= deadline:
+        if india_now().timestamp() >= cutoff_data["booking_cutoff"]:
             raise HTTPException(400, "OPD booking closed")
         try:
-            await db.payment_intents.insert_one({"_id":ref,"booking_slot":slot,"retry_key":retry_key,"patient":p,"date":q["booking_date"],**price,"state":"creating","linked_account_id":hospital["linked_account_id"],**cutoff_data,**recovery})
+            await db.payment_intents.insert_one({"_id":ref,"booking_slot":slot,"retry_key":retry_key,"patient":p,"date":q["booking_date"],**price,"state":"creating","linked_account_id":hospital["linked_account_id"],**cutoff_data,**recovery,**tag})
         except DuplicateKeyError:
             prior = await db.payment_intents.find_one({"booking_slot":slot})
+            if pilot is not None and (not prior or prior.get("deployment_pilot") != pilot.reference or prior.get("_id") != ref):
+                raise HTTPException(409, "Pilot order already started or awaiting reconciliation")
             if not prior or not retry_key or not hmac.compare_digest(retry_key,prior.get("retry_key","")) or not prior.get("order_id"):
                 raise HTTPException(409,"Checkout already started for this booking")
             if prior.get("state") not in ("pending", "failed"):
@@ -241,8 +253,12 @@ def install(app, db, today, daily_key, india_now):
         if not payment.get("order_id"): return {"ok":True}
         intent = await db.payment_intents.find_one({"order_id":payment["order_id"]})
         if not intent:
+            if pilot is not None:
+                await pilot.require_provider_receipt(payment["order_id"], gateway)
             intent=await recover_mapping(payment["order_id"])
             if not intent: return {"ok":True}
+        if pilot is not None and intent.get("deployment_pilot") != pilot.reference:
+            raise HTTPException(409, "Order is not assigned to the pilot")
         if kind == "payment.failed":
             await db.payment_intents.update_one({"_id":intent["_id"],"state":"pending"},{"$set":{"state":"failed"}})
             return {"ok":True}
@@ -319,8 +335,12 @@ def install(app, db, today, daily_key, india_now):
                              if data["state"] == "confirmed" else None}, headers=headers)
 
     @app.get('/api/v2/payment/status/{reference}')
-    async def status(reference: str):
-        p = await db.payment_intents.find_one({'_id':reference})
+    async def status(reference: str, request: Request):
+        query = {"_id": reference, "deployment_pilot": {"$exists": False}}
+        if pilot is not None:
+            pilot.authorize(request, india_now(), starting=False)
+            query["deployment_pilot"] = pilot.reference
+        p = await db.payment_intents.find_one(query)
         if not p: raise HTTPException(404,'Unknown payment')
         if p["state"]=="confirmed" and p.get("settlement_status")!="settled" and p.get("order_id"):
             try:
@@ -334,7 +354,7 @@ def install(app, db, today, daily_key, india_now):
             except (HTTPException,httpx.HTTPError):
                 pass
         ticket = None
-        if p['state']=='confirmed':
+        if p['state']=='confirmed' and pilot is None:
             ticket=await db.appointments.find_one({'payment_id':p['payment_id']})
             if ticket:
                 ticket['apt_id']=str(ticket.pop('_id'))
