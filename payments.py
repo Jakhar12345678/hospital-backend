@@ -167,7 +167,38 @@ def booking_price_key(price):
     return f'{price["pricing_model"]}:{price["hospital_fee"]}:{price["zivo_fee"]}:{price["amount"]}'
 
 
-def quote(intent):
+def native_test_config():
+    if os.getenv("ZIVO_NATIVE_CHECKOUT_MODE") != "test":
+        return None
+    key = os.getenv("RAZORPAY_KEY_ID", "")
+    gate = os.getenv("ZIVO_NATIVE_QA_GATE_DIGEST", "")
+    secret = os.getenv("ZIVO_NATIVE_QA_SIGNING_SECRET", "")
+    recipient = os.getenv("ZIVO_NATIVE_QA_TEST_RECIPIENT", "")
+    if not (re.fullmatch(r"rzp_test_[A-Za-z0-9]{6,64}",key)
+            and re.fullmatch(r"[0-9a-f]{64}",gate)
+            and re.fullmatch(r"[0-9a-f]{64}",secret)
+            and re.fullmatch(r"acc_[A-Za-z0-9]{8,64}",recipient)):
+        raise HTTPException(503,"Android Test checkout is not configured")
+    return key,gate,secret,recipient
+
+
+def native_test_capability(intent, config):
+    ref, order = intent.get("_id", ""), intent.get("order_id", "")
+    expires = intent.get("native_test_expires")
+    if not (re.fullmatch(r"[0-9a-f]{32}",ref) and re.fullmatch(r"order_[A-Za-z0-9]{6,64}",order)
+            and type(expires) is int and expires > int(time.time())
+            and intent.get("state") == "pending" and not intent.get("native_test_claimed")
+            and intent.get("linked_account_id") == config[3]):
+        return None
+    fee, platform, total = (intent.get(k) for k in ("hospital_fee","zivo_fee","amount"))
+    if (any(type(n) is not int for n in (fee,platform,total))
+            or not 0 < fee <= total <= 1000000 or platform < 0 or fee+platform != total):
+        return None
+    payload = f"zivo/android/test/v1:{ref}:{order}:{config[0]}:{fee}:{platform}:{total}:{expires}"
+    return ref + hmac.new(bytes.fromhex(config[2]),payload.encode("ascii"),hashlib.sha256).hexdigest()[:32]
+
+
+def quote(intent, native=None):
     fee = intent["hospital_fee"]
     platform = intent["zivo_fee"]
     total = intent["amount"]
@@ -178,6 +209,12 @@ def quote(intent):
     token = recovery_token(intent["_id"], expires) if expires > time.time() else None
     if token and hmac.compare_digest(hashlib.sha256(token.encode()).hexdigest(), intent.get("recovery_digest", "")):
         result.update(recovery_token=token, recovery_expires=expires)
+    if native is not None:
+        result.pop("key_id", None)
+        result.pop("order_id", None)
+        token = native_test_capability(intent,native)
+        if token is not None:
+            result["native_capability"] = token
     return result
 
 def install(app, db, today, daily_key, india_now):
@@ -252,8 +289,22 @@ def install(app, db, today, daily_key, india_now):
                             headers={"Cache-Control": "no-store"})
 
     @app.post('/api/v2/payment/start')
-    async def start(request: Request):
+    async def start(request: Request, response: Response):
+        response.headers["Cache-Control"]="no-store"
+        native=native_test_config()
+        if native is not None:
+            gate=request.headers.get("X-Zivo-Native-QA","")
+            if not re.fullmatch(r"[0-9a-f]{64}",gate) or not hmac.compare_digest(
+                    hashlib.sha256(gate.encode("ascii")).hexdigest(),native[1]):
+                raise HTTPException(404,"Not found")
         p = await request.json()
+        if not isinstance(p,dict):
+            raise HTTPException(400,"Invalid booking")
+        if native is not None:
+            fixture={"city":"qa-city","hospital_name":"Zivo Test Clinic","doctor_name":"Test Doctor"}
+            if any(p.get(k)!=v for k,v in fixture.items()):
+                raise HTTPException(400,"Only the Android synthetic fixture is allowed")
+            p={**fixture,"patient_name":"Synthetic QA Patient","mobile":"0000000000"}
         fields = ('city','hospital_name','doctor_name','patient_name','mobile','age','gender','address')
         p = {k:p.get(k,'') for k in fields}
         if not all(isinstance(p[k],str) and p[k].strip() for k in fields[:5]):
@@ -266,6 +317,8 @@ def install(app, db, today, daily_key, india_now):
             raise HTTPException(409,'Booking already exists')
         hospital = await db.hospitals.find_one({'city':match(p['city']),'name':match(p['hospital_name']),'approval_status':{'$nin':['pending','rejected','suspended']}})
         if not hospital or not hospital.get('linked_account_id'): raise HTTPException(409,'Hospital payment account not ready')
+        if native is not None and hospital["linked_account_id"] != native[3]:
+            raise HTTPException(404,"Not found")
         if await activation(db,hospital) != "activated":
             raise HTTPException(409,"Hospital payment account activation pending")
         doctor = await db.doctors.find_one({'city':match(p['city']),'hospital_name':match(p['hospital_name']),'name':match(p['doctor_name'])})
@@ -281,6 +334,9 @@ def install(app, db, today, daily_key, india_now):
         cutoff_data = {"booking_cutoff": int(deadline.timestamp()), "doctor_id": doctor["_id"]}
         price = await booking_quote(db, hospital, doctor)
         fee, total = price["hospital_fee"], price["amount"]
+        if native is not None and (price["pricing_model"] != "booking-v1"
+                or total != fee + price["zivo_fee"] or not 0 < fee <= total <= 1000000):
+            raise HTTPException(409,"Android Test quote unavailable")
         if price["pricing_model"] == "booking-v1" and request.headers.get("X-Zivo-Accepted-Price") != booking_price_key(price):
             raise HTTPException(409, "Booking price changed or was not reviewed. Review the total before continuing.")
         from pymongo.errors import DuplicateKeyError
@@ -306,7 +362,7 @@ def install(app, db, today, daily_key, india_now):
                 raise HTTPException(409, "Check the existing payment before paying again")
             if type(prior.get("booking_cutoff")) is int and india_now().timestamp() >= prior["booking_cutoff"]:
                 raise HTTPException(400, "OPD booking closed")
-            return quote(prior)
+            return quote(prior,native)
         unmapped={"_id":ref,"state":"creating","order_id":{"$exists":False}}
         try:
             order=await gateway("POST","orders",{"amount":total,"currency":"INR","receipt":ref,"partial_payment":False,"transfers":[{"account":hospital["linked_account_id"],"amount":fee,"currency":"INR"}]})
@@ -318,8 +374,40 @@ def install(app, db, today, daily_key, india_now):
                 raise
             await db.payment_intents.update_one(unmapped,{"$set":{"state":"order_unknown","review_reason":"order_creation_uncertain"}})
             raise HTTPException(503,"Checkout awaits provider reconciliation") from None
-        await db.payment_intents.update_one(unmapped,{"$set":{"order_id":order["id"],"state":"pending","settlement_status":"pending"}})
-        return quote({"_id":ref,"order_id":order["id"],**price,**cutoff_data,**recovery})
+        saved={"order_id":order["id"],"state":"pending","settlement_status":"pending"}
+        if native is not None:
+            saved["native_test_expires"]=min(int(time.time())+5*60,cutoff_data["booking_cutoff"])
+        await db.payment_intents.update_one(unmapped,{"$set":saved})
+        return quote({"_id":ref,"linked_account_id":hospital["linked_account_id"],
+                      **saved,**price,**cutoff_data,**recovery},native)
+
+    @app.post("/api/v2/payment/native-checkout/claim")
+    async def native_test_claim(request: Request, response: Response):
+        config=native_test_config()
+        token=request.headers.get("authorization","")
+        response.headers["Cache-Control"]="no-store"
+        if config is None or not re.fullmatch(r"Bearer [0-9a-f]{64}",token):
+            raise HTTPException(404,"Not found")
+        ref=token[7:39]
+        intent=await db.payment_intents.find_one({"_id":ref,"state":"pending"})
+        expected=native_test_capability(intent,config) if intent else None
+        if expected is None or not hmac.compare_digest(token[7:],expected):
+            raise HTTPException(404,"Not found")
+        order=await gateway("GET","orders/"+intent["order_id"])
+        if any(order.get(k)!=v for k,v in {"id":intent["order_id"], "receipt":ref,
+            "amount":intent["amount"], "amount_paid":0, "currency":"INR", "status":"created"}.items()):
+            raise HTTPException(409,"Check existing payment status before attempting checkout")
+        from pymongo import ReturnDocument
+        claimed=await db.payment_intents.find_one_and_update({
+            "_id":ref,"state":"pending","order_id":intent["order_id"],
+            "native_test_claimed":{"$ne":True},
+            "native_test_expires":{"$gt":int(time.time())}
+        },{"$set":{"native_test_claimed":True}},return_document=ReturnDocument.AFTER)
+        if claimed is None:
+            raise HTTPException(409,"Checkout already claimed; check status")
+        return {"key_id":config[0],"order_id":claimed["order_id"],"currency":"INR",
+                "total":claimed["amount"],"hospital_fee":claimed["hospital_fee"],"zivo_fee":claimed["zivo_fee"],
+                "checkout_expires_at":min(claimed["booking_cutoff"],claimed["native_test_expires"])}
 
     @app.post('/api/v2/payment/webhook')
     async def webhook(request: Request):
