@@ -1550,18 +1550,27 @@
             }
             document.getElementById('payment-review').hidden = false;
             document.getElementById('payment-breakdown').textContent = bookingPriceText(quote);
-            document.getElementById('payment-link').onclick = () => {
+            const openButton = document.getElementById('payment-link');
+            const checkoutClosed = () => Number.isInteger(quote.checkout_expires_at)
+                && Date.now() >= quote.checkout_expires_at * 1000;
+            openButton.onclick = () => {
+                if (checkoutClosed()) {
+                    openButton.hidden = true;
+                    return showPopup("OPD booking closed. If you already paid, check payment status. Do not pay again.", true);
+                }
                 if (!window.Razorpay) return showPopup("Checkout could not load. Check your connection.", true);
                 new Razorpay({key:quote.key_id,order_id:quote.order_id,amount:quote.total,currency:"INR",name:"Zivo",handler:()=>checkTestPayment()}).open();
             };
-            document.getElementById('payment-link').hidden = false;
+            openButton.dataset.expiresAt = Number.isInteger(quote.checkout_expires_at) ? String(quote.checkout_expires_at) : "";
+            openButton.hidden = checkoutClosed();
             document.getElementById('payment-reference').value = quote.reference;
             writeSession('zivoRecovery', null);
             if (/^[0-9a-f]{64}$/.test(quote.recovery_token || '') && Number.isInteger(quote.recovery_expires)) {
                 writeSession('zivoRecovery', JSON.stringify({token:quote.recovery_token, expires:quote.recovery_expires}));
             }
             clearInterval(window.zivoPaymentTimer);
-            document.getElementById('payment-state').textContent='Awaiting payment';
+            document.getElementById('payment-state').textContent=checkoutClosed()
+                ? 'OPD booking closed. If you already paid, check payment status.' : 'Awaiting payment';
             window.zivoPaymentTimer=setInterval(checkTestPayment,5000);
         }
 
@@ -2548,8 +2557,14 @@ async function checkTestPayment(){
     if(ref!==document.getElementById('payment-reference').value)return;
     const label=document.getElementById('payment-state');
     if(!r.ok){label.textContent=d.detail||'Unable to check payment';return;}
-    label.textContent=d.state==='confirmed'?'Paid token #'+d.token_no:'Payment status: '+d.state;
+    const openButton=document.getElementById('payment-link');
+    const deadline=Number(openButton.dataset.expiresAt);
+    const expired=deadline>0&&Date.now()>=deadline*1000;
+    label.textContent=d.state==='confirmed'?'Paid token #'+d.token_no:
+        d.state==='review'?'Payment needs review. Do not pay again.':
+        expired?'OPD booking closed. If you already paid, check this status. Do not pay again.':'Payment status: '+d.state;
     if(['confirmed','review','failed'].includes(d.state)) clearInterval(window.zivoPaymentTimer);
+    if(expired||['confirmed','review'].includes(d.state))openButton.hidden=true;
     if(d.state==='confirmed'&&d.ticket&&label.dataset.confirmed!==ref){label.dataset.confirmed=ref;displayConfirmedTicket(d.ticket);}
 }
 </script><script>
