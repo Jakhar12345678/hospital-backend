@@ -5,17 +5,20 @@ import httpx
 from fastapi import HTTPException, Request
 
 
-def check_open(doctor,india_now):
-    import re
-    timing = str((doctor.get('opd_timing') or {}).get(india_now().strftime('%A').lower(),'Closed'))
-    end = re.split(r'\s*[-–—]\s*',timing)[-1].strip().upper()
-    closing = None
-    for fmt in ('%I:%M %p','%I %p','%H:%M','%I:%M%p'):
+def check_open(doctor, india_now):
+    now = india_now()
+    timing = str((doctor.get('opd_timing') or {}).get(now.strftime('%A').lower(), 'Closed'))
+    end = re.split(r'\s*[-–—]\s*', timing)[-1].strip().upper()
+    for fmt in ('%I:%M %p', '%I %p', '%H:%M', '%I:%M%p', '%I%p'):
         try:
-            closing = datetime.datetime.strptime(end,fmt).time(); break
-        except ValueError: pass
-    if closing is None or india_now().time() >= closing or doctor.get('is_available') is False:
-        raise HTTPException(400,'OPD booking closed')
+            closing = datetime.datetime.combine(now.date(), datetime.datetime.strptime(end, fmt).time(),
+                                                tzinfo=now.tzinfo)
+            if now < closing and doctor.get('is_available') is not False:
+                return closing
+            break
+        except ValueError:
+            continue
+    raise HTTPException(400, 'OPD booking closed')
 
 
 RECOVERY_SECONDS = 15 * 60
@@ -75,6 +78,8 @@ def quote(intent):
     platform = intent["zivo_fee"]
     total = intent["amount"]
     result = {"reference":intent["_id"],"order_id":intent["order_id"],"key_id":os.getenv("RAZORPAY_KEY_ID"),"hospital_fee":fee,"zivo_fee":platform,"gateway_fee":intent.get("gateway_fee",total-fee-platform),"route_fee":intent.get("route_fee",0),"pricing_model":intent.get("pricing_model","legacy"),"total":total}
+    if type(intent.get("booking_cutoff")) is int:
+        result["checkout_expires_at"] = intent["booking_cutoff"]
     expires = intent.get("recovery_expires", 0)
     token = recovery_token(intent["_id"], expires) if expires > time.time() else None
     if token and hmac.compare_digest(hashlib.sha256(token.encode()).hexdigest(), intent.get("recovery_digest", "")):
@@ -175,7 +180,11 @@ def install(app, db, today, daily_key, india_now):
             q.update(hospital_name=hospital['name'],doctor_name=doctor['name'])
         if not doctor or doctor.get('opd_fees') is None:
             raise HTTPException(400,'Doctor fee must be configured')
-        check_open(doctor,india_now)
+        now = india_now()
+        if q["booking_date"] != now.date().isoformat():
+            raise HTTPException(409, "Booking day changed. Review availability again.")
+        deadline = check_open(doctor, lambda: now)
+        cutoff_data = {"booking_cutoff": int(deadline.timestamp()), "doctor_id": doctor["_id"]}
         price = await booking_quote(db, hospital, doctor)
         fee, total = price["hospital_fee"], price["amount"]
         if price["pricing_model"] == "booking-v1" and request.headers.get("X-Zivo-Accepted-Price") != booking_price_key(price):
@@ -191,12 +200,18 @@ def install(app, db, today, daily_key, india_now):
         await db.payment_intents.create_index("booking_slot",unique=True,sparse=True)
         if recovery:
             await db.payment_intents.create_index("recovery_digest",unique=True,sparse=True)
+        if india_now() >= deadline:
+            raise HTTPException(400, "OPD booking closed")
         try:
-            await db.payment_intents.insert_one({"_id":ref,"booking_slot":slot,"retry_key":retry_key,"patient":p,"date":q["booking_date"],**price,"state":"creating","linked_account_id":hospital["linked_account_id"],**recovery})
+            await db.payment_intents.insert_one({"_id":ref,"booking_slot":slot,"retry_key":retry_key,"patient":p,"date":q["booking_date"],**price,"state":"creating","linked_account_id":hospital["linked_account_id"],**cutoff_data,**recovery})
         except DuplicateKeyError:
             prior = await db.payment_intents.find_one({"booking_slot":slot})
             if not prior or not retry_key or not hmac.compare_digest(retry_key,prior.get("retry_key","")) or not prior.get("order_id"):
                 raise HTTPException(409,"Checkout already started for this booking")
+            if prior.get("state") not in ("pending", "failed"):
+                raise HTTPException(409, "Check the existing payment before paying again")
+            if type(prior.get("booking_cutoff")) is int and india_now().timestamp() >= prior["booking_cutoff"]:
+                raise HTTPException(400, "OPD booking closed")
             return quote(prior)
         unmapped={"_id":ref,"state":"creating","order_id":{"$exists":False}}
         try:
@@ -210,7 +225,7 @@ def install(app, db, today, daily_key, india_now):
             await db.payment_intents.update_one(unmapped,{"$set":{"state":"order_unknown","review_reason":"order_creation_uncertain"}})
             raise HTTPException(503,"Checkout awaits provider reconciliation") from None
         await db.payment_intents.update_one(unmapped,{"$set":{"order_id":order["id"],"state":"pending","settlement_status":"pending"}})
-        return quote({"_id":ref,"order_id":order["id"],**price,**recovery})
+        return quote({"_id":ref,"order_id":order["id"],**price,**cutoff_data,**recovery})
 
     @app.post('/api/v2/payment/webhook')
     async def webhook(request: Request):
@@ -239,12 +254,45 @@ def install(app, db, today, daily_key, india_now):
             fresh = await db.payment_intents.find_one({'_id':intent['_id']},session=session)
             if fresh['state'] in ('confirmed','review'): return
             p = dict(fresh['patient']); q = {k:p[k] for k in ('city','hospital_name','doctor_name','mobile')}; q['booking_date']=fresh['date']
-            late=fresh['date'] != today()
-            if late or await db.appointments.find_one(q,session=session):
-                await db.payment_intents.update_one({'_id':fresh['_id']},{'$set':{'state':'review','review_reason':'capture_after_booking_day' if late else 'existing_booking','payment_id':payment['id']}},session=session); return
-            key = daily_key(p['city'],p['hospital_name'],p['doctor_name'])
+            # Razorpay may deliver a valid capture after hours. Never create a new
+            # token after the clinic closes. Preserve the captured payment for staff
+            # reconciliation; this endpoint does not refund or reverse transfers.
+            reason = None
+            current_deadline = None
+            cutoff = fresh.get("booking_cutoff")
+            if fresh["date"] != india_now().date().isoformat():
+                reason = "capture_after_booking_day"
+            elif cutoff is not None and (type(cutoff) is not int or cutoff <= 0):
+                reason = "capture_cutoff_unavailable"
+            else:
+                doctor_q = {"city": match(p["city"]), "hospital_name": match(p["hospital_name"]),
+                            "name":match(p["doctor_name"])}
+                if "doctor_id" in fresh:
+                    doctor_q["_id"] = fresh["doctor_id"]
+                doctor = await db.doctors.find_one(doctor_q, session=session)
+                if not doctor:
+                    reason = "capture_doctor_unavailable"
+                else:
+                    try:
+                        current_deadline = check_open(doctor, india_now)
+                    except HTTPException:
+                        reason = "capture_after_opd_cutoff"
+                if reason is None and await db.appointments.find_one(q, session=session):
+                    reason = "existing_booking"
+            final_now = india_now()
+            if fresh["date"] != final_now.date().isoformat():
+                reason = "capture_after_booking_day"
+            elif reason is None and (final_now >= current_deadline or
+                                     (cutoff is not None and final_now.timestamp() >= cutoff)):
+                reason = "capture_after_opd_cutoff"
+            if reason:
+                await db.payment_intents.update_one({"_id":fresh["_id"]}, {"$set":{
+                    "state":"review", "review_reason":reason, "payment_id":payment["id"]
+                }}, session=session)
+                return
+            key = daily_key(p['city'], p['hospital_name'], p['doctor_name'], fresh["date"])
             counter = await db.counters.find_one_and_update({'id':key},{'$inc':{'seq':1}},upsert=True,return_document=True,session=session)
-            p.update(opd_fees=fresh['hospital_fee']/100,status='Paid',token_no=counter['seq'],booking_date=fresh['date'],month_year=fresh['date'][:7],created_at=india_now().isoformat(),payment_id=payment['id'])
+            p.update(opd_fees=fresh['hospital_fee']/100,status='Paid',token_no=counter['seq'],booking_date=fresh['date'],month_year=fresh['date'][:7],created_at=final_now.isoformat(),payment_id=payment['id'])
             if fresh.get("pricing_model") == "booking-v1":
                 p.update(booking_fee_paise=fresh["zivo_fee"], paid_total_paise=fresh["amount"])
             await db.appointments.insert_one(p,session=session)
@@ -290,7 +338,7 @@ def install(app, db, today, daily_key, india_now):
             ticket=await db.appointments.find_one({'payment_id':p['payment_id']})
             if ticket:
                 ticket['apt_id']=str(ticket.pop('_id'))
-                key=daily_key(ticket['city'],ticket['hospital_name'],ticket['doctor_name'])
+                key=daily_key(ticket['city'],ticket['hospital_name'],ticket['doctor_name'],ticket['booking_date'])
                 active=await db.active_tokens.find_one({'id':key}) or {}
                 ticket['live_ongoing']=active.get('current',0)
                 queue={k:ticket[k] for k in ('city','hospital_name','doctor_name','booking_date')}
