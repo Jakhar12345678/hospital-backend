@@ -1291,7 +1291,7 @@ def read_root():
 from zoneinfo import ZoneInfo
 def payment_india_now(): return datetime.datetime.now(ZoneInfo('Asia/Kolkata'))
 def payment_today(): return payment_india_now().date().isoformat()
-def payment_daily_key(city,hospital,doctor): return f"{city.strip().lower()}_{hospital.strip().lower()}_{doctor.strip().lower()}_{payment_today()}"
+def payment_daily_key(city,hospital,doctor,booking_date=None): return f"{city.strip().lower()}_{hospital.strip().lower()}_{doctor.strip().lower()}_{booking_date or payment_today()}"
 from payments import install
 if db is not None: install(app,db,payment_today,payment_daily_key,payment_india_now)
 
